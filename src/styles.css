@@ -1477,8 +1477,8 @@ main { width: min(1220px, calc(100% - 2rem)); margin: 1.25rem auto 4rem; display
 .scheduler-app .cushion-options button[aria-pressed="true"] { background: #e0efff; border-color: #468ddb; color: #104c90; box-shadow: inset 0 0 0 1px #468ddb; }
 .scheduler-day-off .cushion-options { opacity: .65; }
 
-/* Keep scrolling weeks on one paint plane. Shadows and a small stagger give
-   the cards depth without nested 3D layers or backface clipping. */
+/* Project each complete week independently. The scroll container and cards
+   stay flat so depth never depends on scrolling or nested 3D layers. */
 .calendar-app :is(.month-3d-track, .week-3d-track) {
   perspective: none;
   transform-style: flat;
@@ -1486,13 +1486,16 @@ main { width: min(1220px, calc(100% - 2rem)); margin: 1.25rem auto 4rem; display
   padding-inline: 4%;
   container-type: inline-size;
 }
-.calendar-app .calendar-cube-row {
+.calendar-app .perspective-viewport .calendar-cube-row {
   position: relative;
   min-width: 0;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 1.4%;
-  transform-origin: center;
-  transform: translateX(calc((var(--scene-row, 0) - 2.5) * .65%)) scale(.95);
+  transform-origin: left center;
+  --week-lift: 1;
+  transform: translateX(calc(var(--scene-row, 0) * 3%))
+    perspective(85cqw) translateZ(calc(var(--scene-row, 0) * -0.8cqw))
+    rotateY(11deg) scale(calc(var(--scene-scale, 1) * var(--week-lift)));
   transform-style: flat;
   backface-visibility: visible;
   will-change: auto;
@@ -1501,7 +1504,7 @@ main { width: min(1220px, calc(100% - 2rem)); margin: 1.25rem auto 4rem; display
   transition: none;
 }
 .calendar-app .calendar-cube-row.contains-selection {
-  transform: translateY(-3px);
+  --week-lift: 1.07;
 }
 .calendar-app .calendar-cube-row .calendar-cube {
   min-width: 0;
