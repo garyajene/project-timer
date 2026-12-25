@@ -230,7 +230,7 @@ function normalizeSchedulerSettings(settings) {
   for (const day of weekDays) {
     const value = settings.days?.[day];
     if (!value) continue;
-    normalized.days[day] = { ...normalized.days[day], ...value, enabled: value.enabled === true && String(value.type).toLowerCase() !== 'off', cushion: ['tight', 'medium', 'loose'].includes(value.cushion) ? value.cushion : 'medium', blocks: Math.max(0, Number(value.blocks) || 0), breakEnabled: value.breakEnabled === true, breakStart: String(value.breakStart || '12:00'), breakEnd: String(value.breakEnd || '13:00') };
+    normalized.days[day] = { ...normalized.days[day], ...value, enabled: value.enabled === true && String(value.type).toLowerCase() !== 'off', cushion: ['tight', 'medium', 'loose', 'custom'].includes(value.cushion) ? value.cushion : 'medium', blocks: Math.max(0, Number(value.blocks) || 0), breakEnabled: value.breakEnabled === true, breakStart: String(value.breakStart || '12:00'), breakEnd: String(value.breakEnd || '13:00') };
     delete normalized.days[day].type;
     delete normalized.days[day].duration;
     delete normalized.days[day].gap;
@@ -934,10 +934,11 @@ function schedulerDatePreview(start, end) {
 
 function schedulerDayCard(day, rule, date = '') {
   const gap = minimumCushion(rule);
+  const custom = rule.cushion === 'custom' || !cushionPresets.some(p => p.minutes === gap);
   const cushionControls = `<fieldset class="cushion-options">
-    <legend>Cushion between blocks</legend>
-    <div>${cushionPresets.map(({label, minutes}) => `<button type="button" data-gap="${minutes}" aria-pressed="${gap === minutes}">${label}<span>${minutes} min</span></button>`).join('')}</div>
-    <label>Minimum minutes<input class="text-input scheduler-cushion" type="number" required min="1" step="1" value="${gap}"></label>
+    <legend>Cushion between blocks (minutes)</legend>
+    <div>${cushionPresets.map(({minutes}) => `<button type="button" data-gap="${minutes}" aria-pressed="${!custom && gap === minutes}" aria-label="${minutes} minutes">${minutes}</button>`).join('')}</div>
+    <label>Custom cushion (optional)<input class="text-input scheduler-cushion" type="number" placeholder="Enter minutes" min="1" step="1" data-preset="${custom ? 45 : gap}" value="${custom ? gap : ''}"></label>
   </fieldset>`;
   return `<article class="scheduler-day ${!rule.enabled ? 'scheduler-day-off' : ''}" data-day="${day}" ${date ? `data-planner-rule="${date}"` : ''}><header><strong>${day}</strong><span>${!rule.enabled ? 'Off day' : 'Work day'}</span></header><label class="scheduler-break-toggle"><input class="scheduler-enabled" type="checkbox" role="switch" ${rule.enabled ? 'checked' : ''}><span>Work day</span></label><label>Earliest start<input class="text-input scheduler-start" type="time" value="${rule.start}"></label><label>Latest project finish<input class="text-input scheduler-end" type="time" value="${rule.end}"></label><label>Blocks<input class="text-input scheduler-blocks" type="number" min="0" max="12" value="${rule.blocks}"></label>${cushionControls}<label class="scheduler-break-toggle"><input class="scheduler-break-enabled" type="checkbox" role="switch" ${rule.breakEnabled ? 'checked' : ''}><span>Add a break</span></label><div class="scheduler-break-times ${rule.breakEnabled ? '' : 'disabled-field'}"><label>Break starts<input class="text-input scheduler-break-start" type="time" value="${rule.breakStart}" ${rule.breakEnabled ? '' : 'disabled'}></label><label>Break ends<input class="text-input scheduler-break-end" type="time" value="${rule.breakEnd}" ${rule.breakEnabled ? '' : 'disabled'}></label></div></article>`;
 }
@@ -1687,10 +1688,11 @@ function viewedBlockHasUnsavedChanges() {
 }
 
 function readSchedulerDayRule(row) {
-  const gap = row.querySelector('.scheduler-cushion').valueAsNumber;
+  const input = row.querySelector('.scheduler-cushion');
+  const gap = input.value ? input.valueAsNumber : Number(input.dataset.preset);
   return {
     enabled: row.querySelector('.scheduler-enabled').checked,
-    cushion: cushionPresets.find(preset => preset.minutes === gap)?.key ?? 'custom',
+    cushion: input.value ? 'custom' : cushionPresets.find(preset => preset.minutes === gap).key,
     cushionMinutes: gap,
     start: row.querySelector('.scheduler-start').value,
     end: row.querySelector('.scheduler-end').value,
@@ -2034,10 +2036,11 @@ function bindEvents() {
       const input = row.querySelector('.scheduler-cushion');
       const buttons = row.querySelectorAll('[data-gap]');
       const highlight = () => buttons.forEach(button =>
-        button.setAttribute('aria-pressed', String(Number(button.dataset.gap) === input.valueAsNumber)));
+        button.setAttribute('aria-pressed', String(!input.value && button.dataset.gap === input.dataset.preset)));
       input.addEventListener('input', highlight);
       buttons.forEach(button => button.addEventListener('click', () => {
-        input.value = button.dataset.gap;
+        input.dataset.preset = button.dataset.gap;
+        input.value = '';
         highlight();
         saveDay(row);
       }));

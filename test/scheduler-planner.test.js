@@ -13,6 +13,9 @@ vm.runInContext(source.slice(source.indexOf('function schedulerDayCard('),source
 const standard=context.schedulerMonthPlanner();
 assert.equal((standard.match(/data-gap=/g)||[]).length,3);
 assert.match(standard,/data-gap="45" aria-pressed="true"/);
+assert.match(standard,/Custom cushion \(optional\).*placeholder="Enter minutes".*value=""/);
+assert.doesNotMatch(standard,/Minimum minutes|Minimal|Medium|Longer/);
+for (const minutes of [15,45,90]) assert.ok(standard.includes('>'+minutes+'</button>'));
 const custom = context.schedulerDayCard('Monday', {...days.Monday,cushionMinutes:20});
 assert.match(custom,/scheduler-cushion"[^>]*value="20"/);
 assert.doesNotMatch(custom,/aria-pressed="true"/);
@@ -30,4 +33,24 @@ const three=context.schedulerMonthPlanner();
 assert.equal((three.match(/calendar-cube-row/g)||[]).length,6);
 assert.equal((three.match(/data-planner-date=/g)||[]).length,42);
 
+});
+
+test('typing a cushion overrides the preset and selecting a preset clears the field', () => {
+  const input = {value:'', dataset:{preset:'45'}, addEventListener(_,fn){this.update=fn;}};
+  const buttons = ['15','45','90'].map(gap => ({
+    dataset:{gap}, addEventListener(_,fn){this.click=fn;},
+    setAttribute(_,value){this.pressed=value;}
+  }));
+  const row = {querySelector:()=>input, querySelectorAll:()=>buttons};
+  let saved;
+  const start = source.indexOf("const input = row.querySelector('.scheduler-cushion');",source.indexOf('const saveDay ='));
+  const end = source.indexOf('\n    });',start);
+  vm.runInNewContext(source.slice(start,end),{row,saveDay:()=>{saved=input.dataset.preset;}});
+  input.value='20';
+  input.update();
+  assert.ok(buttons.every(b => b.pressed==='false'));
+  buttons[2].click();
+  assert.equal(input.value,'');
+  assert.equal(saved,'90');
+  assert.deepEqual(buttons.map(b=>b.pressed),['false','false','true']);
 });
