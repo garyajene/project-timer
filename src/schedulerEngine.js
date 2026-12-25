@@ -1,5 +1,14 @@
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const minimumCushion = rule => ({ tight: 15, medium: 45, loose: 90 }[rule.cushion] ?? 45);
+export const cushionPresets = [
+  { key: 'tight', label: 'Minimal', minutes: 15 },
+  { key: 'medium', label: 'Medium', minutes: 45 },
+  { key: 'loose', label: 'Longer', minutes: 90 },
+];
+
+export function minimumCushion(rule) {
+  if (Number.isInteger(rule.cushionMinutes) && rule.cushionMinutes > 0) return rule.cushionMinutes;
+  return cushionPresets.find(preset => preset.key === rule.cushion)?.minutes ?? 45;
+}
 
 function hashSeed(value) {
   let hash = 2166136261;

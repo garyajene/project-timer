@@ -161,3 +161,13 @@ test('overnight shifts use actual calendar dates and protect next-day plans', ()
   });
   assert.equal(protectedDay['2026-12-29'].at(-1).time, '03:15');
 });
+
+test('custom cushions reserve the chosen minutes independently of a lunch break', () => {
+  for (const cushionMinutes of [10, 15, 20, 30, 45, 90]) {
+    const rule = {...days.Monday, blocks: 2, cushionMinutes, breakEnabled:true, breakStart:'12:00', breakEnd:'13:00'};
+    const end = 9 * 60 + 60 + cushionMinutes;
+    rule.end = new Date(end * 60000).toISOString().slice(11,16);
+    const blocks = scheduleMonday(null,null,{dayRules:{Monday:rule}})['2026-12-28'];
+    assert.equal(toMinutes(blocks[1].time) - toMinutes(blocks[0].time) - 30,cushionMinutes);
+  }
+});
