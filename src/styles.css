@@ -1476,3 +1476,61 @@ main { width: min(1220px, calc(100% - 2rem)); margin: 1.25rem auto 4rem; display
 .scheduler-app .cushion-options button { width: 100%; min-width: 0; min-height: 44px; justify-content: center; padding: .55rem .1rem; border: 1px solid #d6d9e3; border-radius: 10px; background: white; color: #344360; font-size: .9rem; box-shadow: 0 2px 3px #17213d12; }
 .scheduler-app .cushion-options button[aria-pressed="true"] { background: #e0efff; border-color: #468ddb; color: #104c90; box-shadow: inset 0 0 0 1px #468ddb; }
 .scheduler-day-off .cushion-options { opacity: .65; }
+
+/* Keep scrolling weeks on one paint plane. Shadows and a small stagger give
+   the cards depth without nested 3D layers or backface clipping. */
+.calendar-app :is(.month-3d-track, .week-3d-track) {
+  perspective: none;
+  transform-style: flat;
+  overflow-x: auto;
+  padding-inline: 4%;
+  container-type: inline-size;
+}
+.calendar-app .calendar-cube-row {
+  position: relative;
+  min-width: 0;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 1.4%;
+  transform-origin: center;
+  transform: translateX(calc((var(--scene-row, 0) - 2.5) * .65%)) scale(.95);
+  transform-style: flat;
+  backface-visibility: visible;
+  will-change: auto;
+  filter: none !important;
+  opacity: 1;
+  transition: none;
+}
+.calendar-app .calendar-cube-row.contains-selection {
+  transform: translateY(-3px);
+}
+.calendar-app .calendar-cube-row .calendar-cube {
+  min-width: 0;
+  padding: clamp(.2rem, 1.1cqw, 1rem) !important;
+  transform: none;
+  backface-visibility: visible;
+  filter: none;
+  opacity: 1;
+  border-color: #96b8df !important;
+  box-shadow: inset 0 1px white, 0 4px #b4c9e0, 0 9px 15px #2230441c !important;
+}
+.calendar-app .calendar-cube-row .calendar-cube.is-empty,
+.calendar-app .month-day.is-empty {
+  background: linear-gradient(145deg, #fafafa, #e5e5e5) !important;
+  border-color: #ccc !important;
+  color: #555 !important;
+  box-shadow: inset 0 1px white, 0 4px #ccc, 0 9px 14px #0001 !important;
+  opacity: 1;
+}
+.calendar-app .is-empty :is(strong, small, .cube-day, .cube-count) { color: #555; }
+.calendar-app .calendar-cube.has-work.calendar-color-gray { --cube-color: #d8e4f6; }
+.calendar-app .month-day.has-work { background: #deedff; opacity: 1; }
+.calendar-app .calendar-cube.is-selected { outline: 2px solid currentColor; outline-offset: 2px; }
+.calendar-app .is-empty:is(.is-today,.today-dot) strong { text-decoration: underline; text-underline-offset: .12em; }
+.calendar-app .calendar-cube.has-work .cube-count { background: #204f89; padding: .2em .45em; border-radius: .5em; color: white; font-weight: 800; }
+@container (max-width: 620px) {
+  .calendar-app .calendar-cube-row .calendar-cube { min-height: 5.8rem; justify-items: center; }
+  .calendar-app .calendar-cube > strong { font-size: clamp(.9rem, 4.6cqw, 1.6rem); }
+  .calendar-app .cube-day { font-size: .54rem; letter-spacing: 0; }
+  .calendar-app .cube-count { display: block; font-size: clamp(.55rem, 1.85cqw, .68rem); }
+  .calendar-app .calendar-cube.has-work .cube-count { padding-inline: .18em; }
+}

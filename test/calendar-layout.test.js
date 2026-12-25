@@ -1,3 +1,4 @@
+import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -150,4 +151,23 @@ test('3D calendar cards use aligned corners and soft shadows instead of offset f
   assert.match(leftFace, /content: none/);
   assert.doesNotMatch(stylesSource, /13px 15px 0 #8faed3/);
   assert.match(stylesSource, /@media \(hover: hover\) and \(pointer: fine\)/);
+});
+
+test('month distinguishes booked dates across year boundaries and free selected days', () => {
+  const context = vm.createContext({
+    selectedCalendarDate: '2026-12-25',
+    weekDays: ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'],
+    getScheduleForDate: date => ['2026-12-28','2027-01-01'].includes(date) ? [{project:'Test'}] : [],
+    projectSettings: () => ({color:'gray'}),
+    escapeHtml: String, calendarDetailsPanel: () => '', calendarCallout: () => ''
+  });
+  vm.runInContext(mainSource.slice(mainSource.indexOf('function toDateKey('), mainSource.indexOf('function sortBlocks(')),context);
+  vm.runInContext(mainSource.slice(mainSource.indexOf('function calendarDateBlock('), mainSource.indexOf('function perspectiveWeekView(')),context);
+  const html = context.perspectiveMonthView('2026-12-25');
+  assert.equal(html.match(/calendar-cube-row/g).length,6);
+  assert.equal(html.match(/contains-selection/g).length,1);
+  assert.equal(html.match(/is-empty/g).length,40);
+  assert.equal(html.match(/has-work/g).length,2);
+  assert.match(html,/is-selected[^"]*is-empty" data-calendar-date="2026-12-25"/);
+  assert.match(html,/outside-month calendar-color-gray has-work" data-calendar-date="2027-01-01"/);
 });
