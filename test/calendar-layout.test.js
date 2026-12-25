@@ -47,7 +47,7 @@ test('Calendar can clear the selected day, week, or month after confirmation', (
   assert.match(calendar, /data-clear-schedule="week"/);
   assert.match(calendar, /data-clear-schedule="month"/);
   assert.match(handlers, /data-clear-schedule[\s\S]*window\.confirm/);
-  assert.match(handlers, /calendarClearDates\(scope, calendarDate\)/);
+  assert.match(handlers, /calendarClearDates\(scope, useSelection \? selectedCalendarDate : calendarDate\)/);
   assert.match(handlers, /dates\.forEach\(\(date\) => setScheduleForDate\(date, \[\]\)\)/);
   assert.match(handlers, /previousSchedules[\s\S]*if \(!saved\)/);
 });
@@ -200,4 +200,24 @@ test('calendar rows grow and tilt at center independently of selection', () => {
   assert.deepEqual(sample(100), [0,1,0]);
   assert.deepEqual(sample(200), [0,0,1]);
   assert.deepEqual(sample(100), [0,1,0]);
+});
+
+test('December clearing leaves only January blocks in the cross-year scheduler warning', () => {
+  const schedules = new Map(['2026-12-28','2027-01-01','2027-01-02','2027-01-03'].map((date,i) =>
+    [date, Array(i === 3 ? 2 : 3).fill({time:'10:00'})]));
+  const ctx = vm.createContext({weekDays:Array(7).fill(''),getScheduleForDate:date=>schedules.get(date)||[]});
+  vm.runInContext(mainSource.slice(mainSource.indexOf('function toDateKey('),mainSource.indexOf('function sortBlocks(')),ctx);
+  vm.runInContext(mainSource.slice(mainSource.indexOf('function calendarClearDates('),mainSource.indexOf('function schedulerDatePreview(')),ctx);
+  const week = date => ctx.calendarClearDates('week',date);
+  const december = ctx.calendarClearDates('month','2026-12-25');
+  assert.equal(ctx.scheduledBlocksSummary(week('2026-12-25')).total,0);
+  december.forEach(date => schedules.delete(date));
+  assert.equal(ctx.scheduledBlocksSummary(december).total,0);
+  const range = week('2026-12-28');
+  const summary = ctx.scheduledBlocksSummary(range,new Date(2026,11,25));
+  assert.equal(summary.total,8);
+  assert.equal(summary.details.split('\n').length,3);
+  assert.ok(summary.details.includes(ctx.scheduleRangeLabel(['2027-01-01'])));
+  range.forEach(date => schedules.delete(date));
+  assert.equal(ctx.scheduledBlocksSummary(range).total,0);
 });
