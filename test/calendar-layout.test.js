@@ -172,12 +172,32 @@ test('month distinguishes booked dates across year boundaries and free selected 
   assert.match(html,/outside-month calendar-color-gray has-work" data-calendar-date="2027-01-01"/);
 });
 
-test('calendar projects each week independently and preserves the staircase on selection', () => {
+test('calendar rows grow and tilt at center independently of selection', () => {
   const row = stylesSource.match(/\.calendar-app \.perspective-viewport \.calendar-cube-row \{([^}]+)\}/)[1];
   assert.match(row, /translateX\(calc\(var\(--scene-row/);
-  assert.match(row, /perspective\([^)]+\) translateZ[\s\S]*rotateY\(11deg\)[\s\S]*var\(--week-lift\)/);
+  assert.match(row, /perspective\([^)]+\) translateZ[\s\S]*rotateY.*--week-focus[\s\S]*scale.*--week-focus/);
   assert.match(row, /backface-visibility: visible/);
-  const selected = stylesSource.match(/\.calendar-app \.calendar-cube-row\.contains-selection \{([^}]+)\}/)[1];
-  assert.match(selected, /--week-lift: 1\.07/);
-  assert.doesNotMatch(selected, /transform:/);
+  const items = [0, 100, 200].map(offsetTop => ({
+    offsetTop, offsetHeight:100, classList:{toggle(){}},
+    style:{setProperty(key, value){this[key] = Number(value);}}
+  }));
+  const viewport = {
+    classList:{contains:()=>true}, matches:()=>true, closest:()=>null,
+    querySelectorAll:()=>items, querySelector:()=>null, addEventListener(){},
+    clientHeight:100, scrollTop:0
+  };
+  const context = vm.createContext({document:{querySelector:()=>viewport},
+    window:{addEventListener(){}}, cleanupPerspectiveController:null, requestAnimationFrame:()=>1});
+  vm.runInContext(mainSource.slice(mainSource.indexOf('function setupPerspectiveController()'),mainSource.indexOf('function bindAuthEvents()')),context);
+  const sample = top => {
+    viewport.scrollTop = top;
+    context.cleanupPerspectiveController = null;
+    context.setupPerspectiveController();
+    return items.map(item => item.style['--week-focus']);
+  };
+  assert.deepEqual(sample(0), [1,0,0]);
+  assert.deepEqual(sample(50), [.5,.5,0]);
+  assert.deepEqual(sample(100), [0,1,0]);
+  assert.deepEqual(sample(200), [0,0,1]);
+  assert.deepEqual(sample(100), [0,1,0]);
 });
