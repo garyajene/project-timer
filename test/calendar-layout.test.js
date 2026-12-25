@@ -171,3 +171,13 @@ test('month distinguishes booked dates across year boundaries and free selected 
   assert.match(html,/is-selected[^"]*is-empty" data-calendar-date="2026-12-25"/);
   assert.match(html,/outside-month calendar-color-gray has-work" data-calendar-date="2027-01-01"/);
 });
+
+test('calendar projects each week independently and preserves the staircase on selection', () => {
+  const row = stylesSource.match(/\.calendar-app \.perspective-viewport \.calendar-cube-row \{([^}]+)\}/)[1];
+  assert.match(row, /translateX\(calc\(var\(--scene-row/);
+  assert.match(row, /perspective\([^)]+\) translateZ[\s\S]*rotateY\(11deg\)[\s\S]*var\(--week-lift\)/);
+  assert.match(row, /backface-visibility: visible/);
+  const selected = stylesSource.match(/\.calendar-app \.calendar-cube-row\.contains-selection \{([^}]+)\}/)[1];
+  assert.match(selected, /--week-lift: 1\.07/);
+  assert.doesNotMatch(selected, /transform:/);
+});
