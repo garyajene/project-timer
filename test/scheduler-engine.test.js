@@ -44,14 +44,14 @@ test('off day matching is tolerant of legacy capitalization', () => {
   assert.equal(result.schedules['2026-08-26'], undefined);
 });
 
-test('project durations are preserved and long days do not anchor the final block at night', () => {
+test('project durations are preserved and long days use the full window', () => {
   const rules = structuredClone(days);
   rules.Monday = { ...rules.Monday, start: '10:30', end: '23:30', blocks: 3, cushion: 'tight' };
   const result = generateSchedule({ weekStart: '2026-08-24', dayRules: rules, projects: [{ name: 'Work', priority: 1, duration: 90 }], seed: 'spacing' });
   const blocks = result.schedules['2026-08-24'];
   assert.deepEqual(blocks.map((block) => block.duration), [90, 90, 90]);
   assert.equal(blocks[0].time, '10:30');
-  assert.ok(toMinutes(blocks.at(-1).time) <= toMinutes('14:30'));
+  assert.equal(blocks.at(-1).time, '22:00');
 });
 
 test('a custom daily break prevents blocks from overlapping the user-selected interval', () => {
@@ -82,7 +82,7 @@ test('a custom end date controls the exact generated date range', () => {
 });
 
 for (const [cushion, minimum, maximum] of [['tight', 15, 30], ['medium', 45, 90], ['loose', 90, 120]]) {
-  test(`${cushion} cushion stays within its range across seeds`, () => {
+  test(`${cushion} minimum cushion is respected across seeds`, () => {
     const rules = structuredClone(days);
     rules.Monday = { ...rules.Monday, start: '09:00', end: '23:30', blocks: 4, cushion };
     for (let seed = 0; seed < 50; seed += 1) {
@@ -91,7 +91,7 @@ for (const [cushion, minimum, maximum] of [['tight', 15, 30], ['medium', 45, 90]
       assert.equal(blocks.length, 4);
       for (let index = 1; index < blocks.length; index += 1) {
         const gap = toMinutes(blocks[index].time) - toMinutes(blocks[index - 1].time) - blocks[index - 1].duration;
-        assert.ok(gap >= minimum && gap <= maximum);
+        assert.ok(gap >= minimum);
       }
     }
   });
@@ -123,7 +123,7 @@ test('breaks and blackouts may extend cushion but never allow finish overruns', 
 
 test('invalid working hours and break intervals explain the problem', () => {
   const input = { weekStart: '2026-08-24', rangeEnd: '2026-08-24', dayRules: structuredClone(days), projects: [{name: 'Work', priority: 1, duration: 60}] };
-  input.dayRules.Monday.end = '08:00';
+  input.dayRules.Monday.end = '09:00';
   assert.throws(() => generateSchedule(input), /latest project finish/);
   input.dayRules.Monday.end = '17:00';
   Object.assign(input.dayRules.Monday, { breakEnabled: true, breakStart: '13:00', breakEnd: '12:00' });
@@ -136,4 +136,28 @@ test('midnight finish means the end of the day without overflowing into tomorrow
   const result = generateSchedule({weekStart: '2026-08-24', rangeEnd: '2026-08-24', dayRules: rules, projects: [{name: 'Work', priority: 1, duration: 90}], seed: 'midnight'});
   assert.equal(result.schedules['2026-08-24'][0].time, '22:30');
   assert.equal(result.unfilled[0].missingBlocks, 1);
+});
+
+function scheduleMonday(start, end, options = {}) {
+  return generateSchedule({
+    weekStart: '2026-12-28', rangeEnd: '2026-12-28',
+    dayRules: {Monday: {...days.Monday, start, end}},
+    projects: [{name:'Work', priority:1, duration:30}], ...options
+  }).schedules;
+}
+
+test('three half-hour blocks span the entire afternoon and evening', () => {
+  const blocks = scheduleMonday('12:30','23:59')['2026-12-28'];
+  assert.deepEqual(blocks.map(b => b.time), ['12:30','17:59','23:29']);
+});
+
+test('overnight shifts use actual calendar dates and protect next-day plans', () => {
+  const schedule = scheduleMonday('20:00','05:00');
+  assert.deepEqual(schedule['2026-12-28'].map(b => b.time), ['20:00']);
+  assert.deepEqual(schedule['2026-12-29'].map(b => b.time), ['00:15','04:30']);
+  const protectedDay = scheduleMonday('20:00','05:00', {
+    nextBlocks:[{time:'04:30',duration:30}],
+    blackouts:[{date:'2026-12-29',start:'00:00',end:'01:00'}]
+  });
+  assert.equal(protectedDay['2026-12-29'].at(-1).time, '03:15');
 });

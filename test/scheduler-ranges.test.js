@@ -97,3 +97,11 @@ test('local Friday afternoon rejects earlier dates and leaves Saturday hours int
   const remaining = generateSchedule({...input, started:[{...block,time:'14:00'}]});
   assert.deepEqual(remaining.schedules['2026-12-25'].map(b => b.time), ['15:15']);
 });
+
+test('repeat keeps after-midnight work under the preceding shift rules', () => {
+  const dayRules = {...rules, Monday:{...rules.Monday,start:'20:00',end:'05:00'}, Tuesday:{enabled:false}};
+  const schedules = {'2026-12-28':[{...block,time:'20:00'}], '2026-12-29':[{...block,time:'04:00'}]};
+  const copy = repeatWeek({sourceStart:'2026-12-28',rangeEnd:'2027-01-10',dayRules,schedules});
+  assert.equal(copy.schedules['2027-01-04'][0].time,'20:00');
+  assert.equal(copy.schedules['2027-01-05'][0].time,'04:00');
+});
