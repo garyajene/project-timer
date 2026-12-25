@@ -1,6 +1,14 @@
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const CUSHION_RANGES = { tight: [15, 30], medium: [45, 90], loose: [90, 120] };
-const cushionRange = (rule) => CUSHION_RANGES[rule.cushion] || CUSHION_RANGES.medium;
+export const cushionPresets = [
+  { key: 'tight', label: 'Minimal', minutes: 15 },
+  { key: 'medium', label: 'Medium', minutes: 45 },
+  { key: 'loose', label: 'Longer', minutes: 90 },
+];
+
+export function minimumCushion(rule) {
+  if (Number.isInteger(rule.cushionMinutes) && rule.cushionMinutes > 0) return rule.cushionMinutes;
+  return cushionPresets.find(preset => preset.key === rule.cushion)?.minutes ?? 45;
+}
 
 function hashSeed(value) {
   let hash = 2166136261;
@@ -24,17 +32,28 @@ const time = (value) => `${String(Math.floor(value / 60)).padStart(2, '0')}:${St
 const dateKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 const isOffDay = (rule) => !rule?.enabled || String(rule.type).toLowerCase() === 'off';
 
-function findAvailableStart(target, duration, minimumStart, latestStart, unavailable) {
-  let candidate = Math.max(Math.round(target), minimumStart);
-  while (candidate <= latestStart) {
-    const conflict = unavailable.find((item) => (
-      candidate < minutes(item.end)
-      && candidate + duration > minutes(item.start)
-    ));
-    if (!conflict) return candidate;
-    candidate = Math.max(candidate, minutes(conflict.end));
+// Pack first to establish capacity. Move blocks backwards from the finish,
+// keeping each original slot feasible even when a break interrupts the day.
+function spreadBlocks(blocks, finish, gap, unavailable) {
+  if (blocks.length < 2) return;
+  const free = finish - minutes(blocks[0].time) - blocks.reduce((sum, b) => sum + b.duration, 0);
+  let limit = finish;
+  let idealEnd = finish;
+  for (let i = blocks.length - 1; i > 0; i--) {
+    const block = blocks[i];
+    const earliest = minutes(block.time);
+    const ideal = idealEnd - block.duration;
+    const latest = limit - block.duration;
+    let best = earliest;
+    for (let start = latest; start >= earliest; start--) {
+      if (unavailable.some(item => start < item.end && start + block.duration > item.start)) continue;
+      if (Math.abs(start - ideal) <= Math.abs(best - ideal)) best = start;
+      if (start <= ideal) break;
+    }
+    block.time = time(best);
+    limit = best - gap;
+    idealEnd = ideal - free / (blocks.length - 1);
   }
-  return null;
 }
 
 function assertMinimumSpacing(schedules, dayRules, dateRules = {}) {
@@ -45,7 +64,7 @@ function assertMinimumSpacing(schedules, dayRules, dateRules = {}) {
       const current = ordered[index];
       const previousEnd = minutes(previous.time) + Number(previous.duration);
       const gap = minutes(current.time) - previousEnd;
-      if (gap < cushionRange(dateRules[date] || dayRules[DAY_NAMES[new Date(`${date}T12:00:00`).getDay()]])[0]) {
+      if (gap < minimumCushion(dateRules[date] || dayRules[DAY_NAMES[new Date(`${date}T12:00:00`).getDay()]])) {
         throw new Error(`Generated schedule failed spacing validation on ${date}. Work blocks must respect the selected cushion.`);
       }
     }
@@ -62,12 +81,16 @@ function assertNoOffDayBlocks(schedules, dayRules, dateRules = {}) {
   });
 }
 
-export function generateSchedule({ weekStart, rangeEnd = null, dayRules, dateRules = {}, blackouts = [], projects, seed = Date.now() }) {
+export function generateSchedule({ now = null, started = [], nextBlocks = [], weekStart, rangeEnd = null, dayRules, dateRules = {}, blackouts = [], projects, seed = Date.now() }) {
+  const today = now && dateKey(now);
+  if (today && weekStart < today) throw new Error('Choose today or a future start date.');
   const random = seededRandom(seed);
   const schedules = {};
   const eligible = projects.filter((project) => project.name && project.duration > 0);
   const counts = Object.fromEntries(eligible.map((project) => [project.name, 0]));
   const unfilled = [];
+  const calendar = {};
+  let carry = 0;
   const startDate = new Date(`${weekStart}T12:00:00`);
   const endDate = rangeEnd ? new Date(`${rangeEnd}T12:00:00`) : new Date(startDate);
   if (!rangeEnd) endDate.setDate(endDate.getDate() + 6);
@@ -75,34 +98,57 @@ export function generateSchedule({ weekStart, rangeEnd = null, dayRules, dateRul
   for (let date = new Date(startDate); date <= endDate; date.setDate(date.getDate() + 1)) {
     const dateValue = dateKey(date);
     const rule = dateRules[dateValue] || dayRules[DAY_NAMES[date.getDay()]];
+    const previousFinish = carry;
+    carry = 0;
     if (isOffDay(rule)) continue;
 
-    const requestedBlocks = Math.max(0, Number(rule.blocks) || 0);
+    const prior = dateValue === today ? started : [];
+    const requestedBlocks = Math.max(0, (Number(rule.blocks) || 0) - prior.length);
     const earliestStart = minutes(rule.start);
-    const latestFinish = rule.end === '00:00' ? 24 * 60 : minutes(rule.end);
+    const overnight = minutes(rule.end) < earliestStart;
+    const latestFinish = minutes(rule.end) + (overnight ? 1440 : 0);
     if (!requestedBlocks) continue;
     if (!Number.isFinite(earliestStart) || !Number.isFinite(latestFinish) || earliestStart >= latestFinish) {
-      throw new Error(`Review ${DAY_NAMES[date.getDay()]}: latest project finish must be later than earliest start.`);
+      throw new Error(`Review ${DAY_NAMES[date.getDay()]}: latest project finish must differ from earliest start.`);
     }
 
-    if (rule.breakEnabled && !(minutes(rule.breakEnd) > minutes(rule.breakStart))) {
-      throw new Error(`Review ${DAY_NAMES[date.getDay()]}: break ends must be later than break starts.`);
+    const dayBlackouts = [];
+    for (const offset of overnight ? [0, 1] : [0]) {
+      const key = addDateDays(dateValue, offset);
+      const weekday = DAY_NAMES[(date.getDay() + offset) % 7];
+      for (const item of blackouts) {
+        if (item.date !== key && !(item.recurring && item.days?.includes(weekday))) continue;
+        if (minutes(item.end) > minutes(item.start)) {
+          dayBlackouts.push({start: minutes(item.start) + offset * 1440, end: minutes(item.end) + offset * 1440});
+        }
+      }
     }
-    const scheduledBreak = rule.breakEnabled ? [{ start: rule.breakStart, end: rule.breakEnd }] : [];
-    const dayBlackouts = [
-      ...blackouts.filter((item) => item.date === dateValue || (item.recurring && item.days?.includes(DAY_NAMES[date.getDay()]))),
-      ...scheduledBreak,
-    ]
-      .filter((item) => item.start && item.end && minutes(item.end) > minutes(item.start))
-      .sort((a, b) => minutes(a.start) - minutes(b.start));
-
-    const [minimumGap, maximumGap] = cushionRange(rule);
+    if (rule.breakEnabled) {
+      const shiftMinute = value => minutes(value) + (overnight && minutes(value) < earliestStart ? 1440 : 0);
+      const start = shiftMinute(rule.breakStart);
+      const end = shiftMinute(rule.breakEnd);
+      if (!(end > start)) throw new Error('Review your break: break ends must be later than break starts.');
+      dayBlackouts.push({start, end});
+    }
+    if (overnight && dateValue === dateKey(endDate)) {
+      for (const block of nextBlocks) {
+        const start = 1440 + minutes(block.time);
+        dayBlackouts.push({start: start - minimumCushion(rule), end: start + Number(block.duration) + minimumCushion(rule)});
+      }
+    }
+    dayBlackouts.sort((a,b) => a.start - b.start);
+    const minimumGap = minimumCushion(rule);
+    let firstStart = Math.max(earliestStart, previousFinish);
+    if (dateValue === today) {
+      firstStart = Math.max(firstStart, now.getHours() * 60 + now.getMinutes() + 1);
+      for (const block of prior) {
+        firstStart = Math.max(firstStart, minutes(block.time) + Number(block.duration) + minimumGap);
+      }
+    }
     let previousEnd = null;
 
     for (let index = 0; index < requestedBlocks; index += 1) {
-      const minimumStart = previousEnd === null ? earliestStart : previousEnd + minimumGap;
-      const target = previousEnd === null ? earliestStart
-        : previousEnd + minimumGap + Math.floor(random() * ((maximumGap - minimumGap) / 15 + 1)) * 15;
+      const minimumStart = previousEnd === null ? firstStart : previousEnd + minimumGap;
       const ranked = eligible.map((project) => ({
         project,
         score: (counts[project.name] + 1) / (6 - project.priority),
@@ -113,14 +159,11 @@ export function generateSchedule({ weekStart, rangeEnd = null, dayRules, dateRul
       for (const { project } of ranked) {
         const duration = Number(project.duration);
         const latestStart = latestFinish - duration;
-        const shortestDuration = Math.min(...eligible.map((item) => Number(item.duration)));
-        const reserve = (requestedBlocks - index - 1) * (shortestDuration + minimumGap);
-        const preferredTarget = Math.max(minimumStart, Math.min(target, latestStart - reserve));
-        let blockStart = findAvailableStart(preferredTarget, duration, minimumStart, latestStart, dayBlackouts);
-        if (blockStart === null && target > minimumStart) {
-          blockStart = findAvailableStart(minimumStart, duration, minimumStart, Math.min(latestStart, Math.floor(target)), dayBlackouts);
+        let blockStart = minimumStart;
+        for (const item of dayBlackouts) {
+          if (blockStart < item.end && blockStart + duration > item.start) blockStart = item.end;
         }
-        if (blockStart !== null) {
+        if (blockStart <= latestStart) {
           placement = { project, duration, start: blockStart };
           break;
         }
@@ -129,7 +172,7 @@ export function generateSchedule({ weekStart, rangeEnd = null, dayRules, dateRul
       if (!placement) {
         unfilled.push({
           date: dateValue,
-          time: time(Math.min(latestFinish, Math.max(earliestStart, Math.round(target)))),
+          time: time(Math.min(latestFinish, Math.max(earliestStart, minimumStart))),
           capacity: Math.max(0, latestFinish - minimumStart),
           missingBlocks: requestedBlocks - index,
         });
@@ -146,12 +189,20 @@ export function generateSchedule({ weekStart, rangeEnd = null, dayRules, dateRul
       });
       previousEnd = placement.start + placement.duration;
     }
+    const blocks = schedules[dateValue] || [];
+    spreadBlocks(blocks, latestFinish, minimumGap, dayBlackouts);
+    for (const block of blocks) {
+      const start = minutes(block.time);
+      const key = start >= 1440 ? addDateDays(dateValue, 1) : dateValue;
+      (calendar[key] ||= []).push({...block, time: time(start % 1440)});
+      carry = Math.max(0, start + block.duration + minimumGap - 1440);
+    }
   }
 
   Object.values(schedules).forEach((blocks) => blocks.sort((a, b) => a.time.localeCompare(b.time)));
   assertMinimumSpacing(schedules, dayRules, dateRules);
   assertNoOffDayBlocks(schedules, dayRules, dateRules);
-  return { schedules, counts, unfilled, seed: String(seed) };
+  return { schedules: calendar, counts, unfilled, seed: String(seed) };
 }
 
 function addDateDays(value, offset) {
@@ -183,18 +234,28 @@ export function repeatWeek({ sourceStart, rangeEnd, schedules, dayRules, dateRul
     const blocks = [];
     let missingBlocks = 0;
     const unavailable = blackouts.filter(item => item.date === date || (item.recurring && item.days?.includes(day)));
-    if (rule?.breakEnabled) unavailable.push({ start: rule.breakStart, end: rule.breakEnd });
+    const yesterday = addDateDays(date, -1);
+    const priorRule = dateRules[yesterday] || dateRules[addDateDays(yesterday, -7)] ||
+      dayRules[DAY_NAMES[new Date(yesterday + 'T12:00:00').getDay()]];
     for (const block of [...source].sort((a, b) => minutes(a.time) - minutes(b.time))) {
       const start = minutes(block.time);
       const duration = Number(block.duration);
       const end = start + duration;
-      const finish = rule?.end === '00:00' ? 1440 : minutes(rule?.end);
+      const carry = minutes(priorRule?.end) < minutes(priorRule?.start) && start < minutes(priorRule.end);
+      const active = carry ? priorRule : rule;
+      const first = minutes(active?.start);
+      const last = minutes(active?.end);
+      const shiftMinute = value => value + (last < first && value < first ? 1440 : 0);
+      const shiftStart = start + (carry ? 1440 : 0);
+      const shiftEnd = shiftStart + duration;
       const previous = blocks.at(-1);
       const conflict = unavailable.some(item => start < minutes(item.end) && end > minutes(item.start));
-      if (isOffDay(rule) || !Number.isFinite(start) || !Number.isFinite(duration) || duration <= 0
-        || !Number.isFinite(finish) || !Number.isFinite(minutes(rule.start))
-        || start < minutes(rule.start) || end > finish || conflict
-        || (previous && start < minutes(previous.time) + previous.duration + cushionRange(rule)[0])) {
+      const onBreak = active?.breakEnabled && shiftStart < shiftMinute(minutes(active.breakEnd))
+        && shiftEnd > shiftMinute(minutes(active.breakStart));
+      if (isOffDay(active) || !Number.isFinite(start) || !Number.isFinite(duration) || duration <= 0
+        || !Number.isFinite(first) || !Number.isFinite(last)
+        || shiftStart < first || shiftEnd > shiftMinute(last) || conflict || onBreak
+        || (previous && start < minutes(previous.time) + previous.duration + minimumCushion(active))) {
         missingBlocks += 1;
         continue;
       }

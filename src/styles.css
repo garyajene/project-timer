@@ -1468,3 +1468,12 @@ main { width: min(1220px, calc(100% - 2rem)); margin: 1.25rem auto 4rem; display
   padding: clamp(1rem, 4vw, 3rem);
 }
 .brain-dump-app .executive-panel > h2 { text-align: center; }
+.planning-date[aria-current="date"], [data-planner-date][aria-current="date"] { outline: 2px solid #1764b1; outline-offset: -2px; color: #12457c; font-weight: 800; }
+
+.scheduler-app .cushion-options { min-width: 0; border: 0; padding: 0; margin: 0; }
+.cushion-options legend { padding: 0; font-size: .73rem; color: #5c6680; font-weight: 850; }
+.cushion-options > div { display: grid; grid-template-columns: repeat(auto-fit,minmax(3.8rem,1fr)); gap: .3rem; margin: .45rem 0 .65rem; }
+.scheduler-app .cushion-options button { min-width: 0; padding: .55rem .1rem; border: 1px solid #d6d9e3; border-radius: 10px; background: white; color: #344360; font-size: .7rem; box-shadow: 0 2px 3px #17213d12; }
+.cushion-options button span { display: block; margin-top: .2rem; font-weight: 550; }
+.scheduler-app .cushion-options button[aria-pressed="true"] { background: #e0efff; border-color: #468ddb; color: #104c90; box-shadow: inset 0 0 0 1px #468ddb; }
+.scheduler-day-off .cushion-options { opacity: .65; }
