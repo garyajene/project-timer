@@ -811,7 +811,7 @@ function monthView(dateKey) {
     const parsed = parseDateKey(cellDate);
     const classes = [cellDate === toDateKey(new Date()) ? 'today-dot' : '', parsed.getMonth() !== currentMonth ? 'outside-month' : ''].filter(Boolean).join(' ');
     const blocks = getScheduleForDate(cellDate).map((block) => `<span class="month-task"><strong>${escapeHtml(block.project || 'Task')}</strong>${block.title ? ` <small>${escapeHtml(block.title)}</small>` : ''}</span>`).join('');
-    return `<button type="button" class="month-day ${classes}" data-calendar-date="${cellDate}"><strong>${parsed.getDate()}</strong>${blocks || '<small class="empty-month-day">No tasks</small>'}</button>`;
+    return `<button type="button" class="month-day ${classes} ${blocks ? 'has-work' : 'is-empty'}" data-calendar-date="${cellDate}"><strong>${parsed.getDate()}</strong>${blocks || '<small class="empty-month-day">No tasks</small>'}</button>`;
   }).join('');
   return `<div class="calendar-full-view"><div class="calendar-view-heading"><h3>${escapeHtml(formatDateLabel(dateKey, { month: 'long', year: 'numeric' }))}</h3><div class="actions"><button id="calendar-prev">Previous Month</button><button id="calendar-next">Next Month</button></div></div><div class="month-view">${weekdayHeaders}${cells}</div></div>`;
 }
@@ -832,7 +832,7 @@ function calendarDateBlock(dateKey, label, { outside = false, workload = 0 } = {
   const count = blocks.length;
   const projectColor = blocks.length ? projectSettings(blocks[0].project).color : '';
   const classes = [dateKey === toDateKey(new Date()) ? 'is-today' : '', dateKey === selectedCalendarDate ? 'is-selected' : '', outside ? 'outside-month' : '', projectColor ? `calendar-color-${projectColor}` : ''].filter(Boolean).join(' ');
-  return `<button type="button" class="calendar-cube ${classes}" data-calendar-date="${dateKey}" ${dateKey === selectedCalendarDate ? 'data-calendar-callout-target' : ''} aria-pressed="${dateKey === selectedCalendarDate}" aria-label="${escapeHtml(`${formatDateLabel(dateKey)}, ${count} scheduled ${count === 1 ? 'item' : 'items'}`)}" style="--workload:${workload}"><span class="cube-day">${escapeHtml(label)}</span><strong>${parsed.getDate()}</strong><span class="cube-count">${count ? `${count} ${count === 1 ? 'item' : 'items'}` : 'Free'}</span></button>`;
+  return `<button type="button" class="calendar-cube ${classes} ${count ? 'has-work' : 'is-empty'}" data-calendar-date="${dateKey}" ${dateKey === selectedCalendarDate ? 'data-calendar-callout-target' : ''} aria-pressed="${dateKey === selectedCalendarDate}" aria-label="${escapeHtml(`${formatDateLabel(dateKey)}, ${count} scheduled ${count === 1 ? 'item' : 'items'}`)}" style="--workload:${workload}"><span class="cube-day">${escapeHtml(label)}</span><strong>${parsed.getDate()}</strong><span class="cube-count">${count ? `${count} ${count === 1 ? 'item' : 'items'}` : 'Free'}</span></button>`;
 }
 
 function perspectiveMonthView(dateKey) {
@@ -1143,6 +1143,12 @@ function setupPerspectiveController() {
     if (!stage || !callout || !calloutPath || !calloutDot || !target || !panel) return;
     const stageRect = stage.getBoundingClientRect();
     const targetRect = target.getBoundingClientRect();
+    const viewportRect = viewport.getBoundingClientRect();
+    const centerY = targetRect.top + targetRect.height / 2;
+    const visible = centerY >= viewportRect.top && centerY <= viewportRect.bottom
+      && targetRect.right <= viewportRect.right && targetRect.right > viewportRect.left;
+    callout.style.visibility = visible ? 'visible' : 'hidden';
+    if (!visible) return;
     const panelRect = panel.getBoundingClientRect();
     const startX = panelRect.left - stageRect.left;
     const startY = Math.min(panelRect.bottom - stageRect.top - 34, Math.max(panelRect.top - stageRect.top + 34, targetRect.top + targetRect.height / 2 - stageRect.top));
@@ -1586,6 +1592,7 @@ function shiftCalendarDate(amount) {
   if (calendarView === 'day') calendarDate = addDays(calendarDate, amount);
   if (calendarView === 'week') calendarDate = addDays(calendarDate, amount * 7);
   if (calendarView === 'month') calendarDate = addMonths(calendarDate, amount);
+  selectedCalendarDate = calendarDate;
   loadCalendarDraft();
   render();
 }
@@ -2155,6 +2162,7 @@ function bindEvents() {
         scheduleGenerationMessage += ` ${missing} requested block${missing === 1 ? '' : 's'} could not fit on ${result.unfilled.map((item) => item.date).join(', ')} within your hours, cushion, and protected breaks. Try fewer blocks, shorter project durations, a tighter cushion, or a later finish.`;
       }
       calendarDate = weekStart;
+      selectedCalendarDate = calendarDate;
       calendarView = schedulerMode === 'month' ? 'month' : 'week';
       window.location.hash = 'calendar';
     });
@@ -2183,7 +2191,9 @@ function bindEvents() {
         const offsets = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
         if (!(event.key in offsets)) return;
         event.preventDefault();
-        selectedCalendarDate = addDays(event.currentTarget.dataset.calendarDate, offsets[event.key]);
+        const next = addDays(event.currentTarget.dataset.calendarDate, offsets[event.key]);
+        if (!document.querySelector(`[data-calendar-date="${next}"]`)) return;
+        selectedCalendarDate = next;
         render();
         document.querySelector(`[data-calendar-date="${selectedCalendarDate}"]`)?.focus();
       });
