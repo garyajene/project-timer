@@ -1468,3 +1468,4 @@ main { width: min(1220px, calc(100% - 2rem)); margin: 1.25rem auto 4rem; display
   padding: clamp(1rem, 4vw, 3rem);
 }
 .brain-dump-app .executive-panel > h2 { text-align: center; }
+.planning-date[aria-current="date"], [data-planner-date][aria-current="date"] { outline: 2px solid #1764b1; outline-offset: -2px; color: #12457c; font-weight: 800; }

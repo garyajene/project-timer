@@ -81,3 +81,19 @@ test('repeat accepts independent draft edits and source-date settings without mu
   assert.equal(result.unfilled[0].date, '2026-10-26');
   assert.equal(schedules['2026-10-12'][0].time, '09:00');
 });
+
+test('local Friday afternoon rejects earlier dates and leaves Saturday hours intact', () => {
+  const input = {
+    now: new Date(2026, 11, 25, 14, 19, 30),
+    weekStart: '2026-12-25',
+    dayRules: {Friday: {...rules.Friday, blocks: 1}, Saturday: {...rules.Saturday, blocks: 1}},
+    projects: [{name:'Work', priority:1, duration:60}]
+  };
+  assert.throws(() => generateSchedule({...input, weekStart:'2026-12-21'}), /today/);
+  const {schedules} = generateSchedule(input);
+  assert.equal(schedules['2026-12-25'][0].time, '14:20');
+  assert.equal(schedules['2026-12-26'][0].time, '09:00');
+  input.dayRules.Friday.blocks = 2;
+  const remaining = generateSchedule({...input, started:[{...block,time:'14:00'}]});
+  assert.deepEqual(remaining.schedules['2026-12-25'].map(b => b.time), ['15:15']);
+});

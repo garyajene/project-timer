@@ -62,7 +62,9 @@ function assertNoOffDayBlocks(schedules, dayRules, dateRules = {}) {
   });
 }
 
-export function generateSchedule({ weekStart, rangeEnd = null, dayRules, dateRules = {}, blackouts = [], projects, seed = Date.now() }) {
+export function generateSchedule({ now = null, started = [], weekStart, rangeEnd = null, dayRules, dateRules = {}, blackouts = [], projects, seed = Date.now() }) {
+  const today = now && dateKey(now);
+  if (today && weekStart < today) throw new Error('Choose today or a future start date.');
   const random = seededRandom(seed);
   const schedules = {};
   const eligible = projects.filter((project) => project.name && project.duration > 0);
@@ -77,7 +79,8 @@ export function generateSchedule({ weekStart, rangeEnd = null, dayRules, dateRul
     const rule = dateRules[dateValue] || dayRules[DAY_NAMES[date.getDay()]];
     if (isOffDay(rule)) continue;
 
-    const requestedBlocks = Math.max(0, Number(rule.blocks) || 0);
+    const prior = dateValue === today ? started : [];
+    const requestedBlocks = Math.max(0, (Number(rule.blocks) || 0) - prior.length);
     const earliestStart = minutes(rule.start);
     const latestFinish = rule.end === '00:00' ? 24 * 60 : minutes(rule.end);
     if (!requestedBlocks) continue;
@@ -97,11 +100,18 @@ export function generateSchedule({ weekStart, rangeEnd = null, dayRules, dateRul
       .sort((a, b) => minutes(a.start) - minutes(b.start));
 
     const [minimumGap, maximumGap] = cushionRange(rule);
+    let firstStart = earliestStart;
+    if (dateValue === today) {
+      firstStart = Math.max(firstStart, now.getHours() * 60 + now.getMinutes() + 1);
+      for (const block of prior) {
+        firstStart = Math.max(firstStart, minutes(block.time) + Number(block.duration) + minimumGap);
+      }
+    }
     let previousEnd = null;
 
     for (let index = 0; index < requestedBlocks; index += 1) {
-      const minimumStart = previousEnd === null ? earliestStart : previousEnd + minimumGap;
-      const target = previousEnd === null ? earliestStart
+      const minimumStart = previousEnd === null ? firstStart : previousEnd + minimumGap;
+      const target = previousEnd === null ? firstStart
         : previousEnd + minimumGap + Math.floor(random() * ((maximumGap - minimumGap) / 15 + 1)) * 15;
       const ranked = eligible.map((project) => ({
         project,
