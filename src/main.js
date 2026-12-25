@@ -914,6 +914,27 @@ function calendarClearDates(scope, dateKey) {
   return dates;
 }
 
+function scheduleRangeLabel(dates) {
+  const label = date => formatDateLabel(date, { month: 'short', day: 'numeric', year: 'numeric' });
+  return dates.length === 1 ? label(dates[0]) : `${label(dates[0])} – ${label(dates.at(-1))}`;
+}
+
+function scheduledBlocksSummary(dates, now = null) {
+  const today = now && toDateKey(now);
+  const booked = dates.map(date => {
+    const blocks = getScheduleForDate(date);
+    const count = date === today
+      ? blocks.filter(block => timeToMinutes(block.time) > currentLocalMinutes(now)).length
+      : blocks.length;
+    return {date, count};
+  }).filter(item => item.count);
+  const total = booked.reduce((sum, item) => sum + item.count, 0);
+  const lines = booked.slice(0, 7).map(({date, count}) =>
+    `${scheduleRangeLabel([date])} — ${count} block${count === 1 ? '' : 's'}`);
+  if (booked.length > 7) lines.push(`…and ${booked.length - 7} more dates`);
+  return {total, details: lines.join('\n')};
+}
+
 function schedulerDatePreview(start, end) {
   const first = parseDateKey(start);
   const last = parseDateKey(end);
@@ -2119,10 +2140,9 @@ function bindEvents() {
       if (schedulerMode !== 'repeat' && !state.projects.length) { document.querySelector('#scheduler-status').textContent = 'Add at least one project first.'; return; }
       const rangeDates = [];
       for (let date = weekStart; date <= weekEnd; date = addDays(date, 1)) rangeDates.push(date);
-      const existingDates = rangeDates.map((date) => ({ date, blocks: getScheduleForDate(date) })).filter((item) => item.blocks.length);
-      if (existingDates.length) {
-        const existingTotal = existingDates.reduce((sum, item) => sum + item.blocks.length, 0);
-        const confirmed = window.confirm(`You are overriding an existing schedule. ${existingTotal} scheduled block${existingTotal === 1 ? '' : 's'} already exist${existingTotal === 1 ? 's' : ''} between ${formatDateLabel(weekStart, { month: 'long', day: 'numeric' })} and ${formatDateLabel(weekEnd, { month: 'long', day: 'numeric', year: 'numeric' })}. Replace them with a newly generated schedule?`);
+      const {total: existingTotal, details} = scheduledBlocksSummary(rangeDates, new Date());
+      if (existingTotal) {
+        const confirmed = window.confirm(`Replace ${existingTotal} scheduled block${existingTotal === 1 ? '' : 's'} in ${scheduleRangeLabel(rangeDates)}?\n\n${details}\n\nBlocks already started will be kept.`);
         if (!confirmed) {
           const status = document.querySelector('#scheduler-status');
           if (status) status.textContent = 'Your existing schedule was kept. Nothing was changed.';
@@ -2217,13 +2237,15 @@ function bindEvents() {
     });
     document.querySelectorAll('[data-clear-schedule]').forEach((button) => button.addEventListener('click', async (event) => {
       const scope = event.currentTarget.dataset.clearSchedule;
-      const dates = calendarClearDates(scope, calendarDate);
-      const total = dates.reduce((sum, date) => sum + getScheduleForDate(date).length, 0);
+      const useSelection = calendarPresentation === 'three-d' && calendarView !== 'day';
+      const dates = calendarClearDates(scope, useSelection ? selectedCalendarDate : calendarDate);
+      const range = scheduleRangeLabel(dates);
+      const {total, details} = scheduledBlocksSummary(dates);
       if (!total) {
-        window.alert(`This ${scope} is already empty.`);
+        window.alert(`No blocks scheduled for ${range}.`);
         return;
       }
-      const confirmed = window.confirm(`Clear ${total} scheduled block${total === 1 ? '' : 's'} from this ${scope}? This cannot be undone.`);
+      const confirmed = window.confirm(`Clear ${total} scheduled block${total === 1 ? '' : 's'} from ${range}?\n\n${details}\n\nThis cannot be undone.`);
       if (!confirmed) return;
       const previousSchedules = structuredClone(state.schedules || {});
       const previousTodaySchedule = cloneSchedule(state.schedule);
@@ -2240,7 +2262,8 @@ function bindEvents() {
         window.alert('The schedule could not be cleared. Nothing was deleted. Please try again.');
         return;
       }
-      scheduleGenerationMessage = `The selected ${scope} is clear.`;
+      if (dates.includes(calendarDate)) loadCalendarDraft();
+      scheduleGenerationMessage = `Cleared ${range}. Dates outside this range were unchanged.`;
       render();
     }));
     document.querySelectorAll('[data-calendar-view]').forEach((button) => button.addEventListener('click', (event) => { calendarView = event.currentTarget.dataset.calendarView; selectedCalendarDate = calendarDate; render(); }));
