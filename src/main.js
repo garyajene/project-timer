@@ -1161,14 +1161,24 @@ function setupPerspectiveController() {
     calloutDot.setAttribute('cy', endY);
   };
   let frame = 0;
+  const weeks = viewport.matches('.week-3d-track, .month-3d-track');
   const update = () => {
     frame = 0;
-    const focus = viewport.scrollTop + viewport.clientHeight * .58;
+    const focus = viewport.scrollTop + viewport.clientHeight * (weeks ? .5 : .58);
+    const pitch = weeks && items.length > 1 ? items[1].offsetTop - items[0].offsetTop : 0;
     items.forEach((item) => {
       // Use layout coordinates rather than the transformed client rect. Reading a
       // transform to calculate its next transform creates a feedback loop while
       // scrolling, which made edge rows flicker or briefly disappear.
       const itemCenter = item.offsetTop + item.offsetHeight / 2;
+      if (pitch > 0) {
+        // A cosine crossfade gives adjacent weeks equal depth halfway between centers.
+        const offset = Math.min(1, Math.abs(itemCenter - focus) / pitch);
+        const lift = (1 + Math.cos(Math.PI * offset)) / 2;
+        item.style.setProperty('--week-focus', lift.toFixed(4));
+        item.classList.toggle('is-visual-focus', offset < .5);
+        return;
+      }
       const signedDistance = (itemCenter - focus) / Math.max(viewport.clientHeight * .55, 1);
       const distance = Math.min(1.35, Math.abs(signedDistance));
       item.style.setProperty('--perspective-distance', distance.toFixed(3));

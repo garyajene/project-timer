@@ -1483,7 +1483,8 @@ main { width: min(1220px, calc(100% - 2rem)); margin: 1.25rem auto 4rem; display
   perspective: none;
   transform-style: flat;
   overflow-x: auto;
-  padding-inline: 4%;
+  height: clamp(32rem, 72vh, 48rem);
+  padding: calc(clamp(32rem, 72vh, 48rem) / 2 - 3rem) 4%;
   container-type: inline-size;
 }
 .calendar-app .perspective-viewport .calendar-cube-row {
@@ -1492,10 +1493,13 @@ main { width: min(1220px, calc(100% - 2rem)); margin: 1.25rem auto 4rem; display
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 1.4%;
   transform-origin: left center;
-  --week-lift: 1;
-  transform: translateX(calc(var(--scene-row, 0) * 3%))
-    perspective(85cqw) translateZ(calc(var(--scene-row, 0) * -0.8cqw))
-    rotateY(11deg) scale(calc(var(--scene-scale, 1) * var(--week-lift)));
+  margin-block: 1.4rem;
+  --week-focus: 0;
+  --recession: calc(1 - var(--week-focus));
+  transform: translateX(calc(var(--scene-row, 0) * 2.6% + var(--recession) * 9%))
+    perspective(90cqw) translateZ(calc(-5cqw * var(--recession)))
+    rotateY(calc(9deg + 9deg * var(--week-focus)))
+    scale(calc(.79 + .4 * var(--week-focus)));
   transform-style: flat;
   backface-visibility: visible;
   will-change: auto;
@@ -1503,8 +1507,13 @@ main { width: min(1220px, calc(100% - 2rem)); margin: 1.25rem auto 4rem; display
   opacity: 1;
   transition: none;
 }
-.calendar-app .calendar-cube-row.contains-selection {
-  --week-lift: 1.07;
+.calendar-app .week-3d-track .week-cube-row .calendar-cube {
+  min-height: clamp(7.5rem, 12vw, 10.5rem);
+}
+@media (prefers-reduced-motion: reduce) {
+  .calendar-app .perspective-viewport .calendar-cube-row {
+    transform: translateX(calc(var(--scene-row, 0) * 2%)) perspective(90cqw) rotateY(11deg);
+  }
 }
 .calendar-app .calendar-cube-row .calendar-cube {
   min-width: 0;
@@ -1531,7 +1540,7 @@ main { width: min(1220px, calc(100% - 2rem)); margin: 1.25rem auto 4rem; display
 .calendar-app .is-empty:is(.is-today,.today-dot) strong { text-decoration: underline; text-underline-offset: .12em; }
 .calendar-app .calendar-cube.has-work .cube-count { background: #204f89; padding: .2em .45em; border-radius: .5em; color: white; font-weight: 800; }
 @container (max-width: 620px) {
-  .calendar-app .calendar-cube-row .calendar-cube { min-height: 5.8rem; justify-items: center; }
+  .calendar-app .perspective-viewport .calendar-cube-row .calendar-cube { min-height: 5.8rem; justify-items: center; }
   .calendar-app .calendar-cube > strong { font-size: clamp(.9rem, 4.6cqw, 1.6rem); }
   .calendar-app .cube-day { font-size: .54rem; letter-spacing: 0; }
   .calendar-app .cube-count { display: block; font-size: clamp(.55rem, 1.85cqw, .68rem); }
