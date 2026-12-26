@@ -182,7 +182,7 @@ test('calendar rows grow and tilt at center independently of selection', () => {
     style:{setProperty(key, value){this[key] = Number(value);}}
   }));
   const viewport = {
-    classList:{contains:()=>true}, matches:()=>true, closest:()=>null,
+    classList:{contains:name=>name==="perspective-viewport"}, matches:()=>true, closest:()=>null,
     querySelectorAll:()=>items, querySelector:()=>null, addEventListener(){},
     clientHeight:100, scrollTop:0
   };

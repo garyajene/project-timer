@@ -41,12 +41,13 @@ test('repeat preserves weekday, time, project and duration across years, resets 
   assert.equal(result.unfilled.length, 0);
 });
 
-test('repetition reports off days, breaks, blackouts, insufficient cushion and late finishes', () => {
+test('repetition reports off days, breaks, blackouts, insufficient cushion and late starts', () => {
   const dayRules = structuredClone(rules);
   dayRules.Tuesday.enabled = false;
   Object.assign(dayRules.Wednesday, {breakEnabled: true, breakStart: '09:30', breakEnd: '10:30'});
   dayRules.Friday.end = '09:30';
   const schedules = Object.fromEntries(['2026-10-12','2026-10-13','2026-10-14','2026-10-15','2026-10-16'].map(date => [date, [block]]));
+  schedules['2026-10-16'] = [{...block, time:'09:31'}];
   schedules['2026-10-17'] = [block, {...block, time: '10:00'}];
   const result = repeatWeek({sourceStart: '2026-10-12', rangeEnd: '2026-10-25', schedules, dayRules, blackouts: [{date: '2026-10-22', start: '09:00', end: '10:00'}]});
   assert.equal(result.unfilled.reduce((n, day) => n + day.missingBlocks, 0), 5);
@@ -104,4 +105,12 @@ test('repeat keeps after-midnight work under the preceding shift rules', () => {
   const copy = repeatWeek({sourceStart:'2026-12-28',rangeEnd:'2027-01-10',dayRules,schedules});
   assert.equal(copy.schedules['2027-01-04'][0].time,'20:00');
   assert.equal(copy.schedules['2027-01-05'][0].time,'04:00');
+});
+
+test('repeat keeps the full overnight block and skips conflicting morning work', () => {
+  const dayRules = {...rules,Monday:{...rules.Monday,end:'23:59'},Tuesday:{...rules.Tuesday,start:'00:00'}};
+  const schedules = {'2026-12-28':[{...block,time:'23:59',duration:120}], '2026-12-29':[{...block,time:'01:00'}]};
+  const result = repeatWeek({sourceStart:'2026-12-28',rangeEnd:'2027-01-10',dayRules,schedules});
+  assert.equal(result.schedules['2027-01-04'][0].duration,120);
+  assert.equal(result.schedules['2027-01-05'],undefined);
 });

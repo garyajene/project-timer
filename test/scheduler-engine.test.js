@@ -51,7 +51,7 @@ test('project durations are preserved and long days use the full window', () => 
   const blocks = result.schedules['2026-08-24'];
   assert.deepEqual(blocks.map((block) => block.duration), [90, 90, 90]);
   assert.equal(blocks[0].time, '10:30');
-  assert.equal(blocks.at(-1).time, '22:00');
+  assert.equal(blocks.at(-1).time, '23:30');
 });
 
 test('a custom daily break prevents blocks from overlapping the user-selected interval', () => {
@@ -97,40 +97,40 @@ for (const [cushion, minimum, maximum] of [['tight', 15, 30], ['medium', 45, 90]
   });
 }
 
-test('latest finish prevents overruns and reports every missing block', () => {
+test('a long block keeps its duration and prevents additional starts after cutoff', () => {
   const rules = structuredClone(days);
   rules.Monday = { ...rules.Monday, start: '09:00', end: '10:00', blocks: 3 };
   const result = generateSchedule({ weekStart: '2026-08-24', rangeEnd: '2026-08-24', dayRules: rules, projects: [{ name: 'Long', priority: 1, duration: 180 }], seed: 'finish' });
-  assert.equal(result.schedules['2026-08-24'], undefined);
-  assert.equal(result.unfilled[0].missingBlocks, 3);
+  assert.equal(result.schedules['2026-08-24'][0].duration, 180);
+  assert.equal(result.unfilled[0].missingBlocks, 2);
 });
 
-test('blocks can finish exactly at the cutoff and tight capacity uses minimum cushion', () => {
+test('blocks can start exactly at the cutoff and tight capacity uses minimum cushion', () => {
   const rules = structuredClone(days);
-  rules.Monday = { ...rules.Monday, start: '09:00', end: '11:15', blocks: 2, cushion: 'tight' };
+  rules.Monday = { ...rules.Monday, start: '09:00', end: '10:15', blocks: 2, cushion: 'tight' };
   const result = generateSchedule({ weekStart: '2026-08-24', rangeEnd: '2026-08-24', dayRules: rules, projects: [{ name: 'Work', priority: 1, duration: 60 }], seed: 'exact-fit' });
   assert.deepEqual(result.schedules['2026-08-24'].map(block => block.time), ['09:00', '10:15']);
   assert.equal(result.unfilled.length, 0);
 });
 
-test('breaks and blackouts may extend cushion but never allow finish overruns', () => {
+test('breaks and blackouts may extend cushion but allow the final block to start at the cutoff', () => {
   const rules = structuredClone(days);
   rules.Monday = { ...rules.Monday, start: '09:00', end: '14:00', blocks: 3, cushion: 'tight', breakEnabled: true, breakStart: '10:00', breakEnd: '12:00' };
   const result = generateSchedule({ weekStart: '2026-08-24', rangeEnd: '2026-08-24', dayRules: rules, blackouts: [{date: '2026-08-24', start: '13:00', end: '13:30'}], projects: [{ name: 'Work', priority: 1, duration: 60 }], seed: 'protected' });
-  assert.deepEqual(result.schedules['2026-08-24'].map(block => block.time), ['09:00', '12:00']);
-  assert.equal(result.unfilled[0].missingBlocks, 1);
+  assert.deepEqual(result.schedules['2026-08-24'].map(block => block.time), ['09:00', '12:00', '14:00']);
+  assert.equal(result.unfilled.length, 0);
 });
 
 test('invalid working hours and break intervals explain the problem', () => {
   const input = { weekStart: '2026-08-24', rangeEnd: '2026-08-24', dayRules: structuredClone(days), projects: [{name: 'Work', priority: 1, duration: 60}] };
-  input.dayRules.Monday.end = '09:00';
-  assert.throws(() => generateSchedule(input), /latest project finish/);
+  input.dayRules.Monday.end = '';
+  assert.throws(() => generateSchedule(input), /latest project start/);
   input.dayRules.Monday.end = '17:00';
   Object.assign(input.dayRules.Monday, { breakEnabled: true, breakStart: '13:00', breakEnd: '12:00' });
   assert.throws(() => generateSchedule(input), /break ends/);
 });
 
-test('midnight finish means the end of the day without overflowing into tomorrow', () => {
+test('a second start past midnight misses a midnight cutoff', () => {
   const rules = structuredClone(days);
   rules.Monday = {...rules.Monday, start: '22:30', end: '00:00', blocks: 2, cushion: 'tight'};
   const result = generateSchedule({weekStart: '2026-08-24', rangeEnd: '2026-08-24', dayRules: rules, projects: [{name: 'Work', priority: 1, duration: 90}], seed: 'midnight'});
@@ -148,13 +148,13 @@ function scheduleMonday(start, end, options = {}) {
 
 test('three half-hour blocks span the entire afternoon and evening', () => {
   const blocks = scheduleMonday('12:30','23:59')['2026-12-28'];
-  assert.deepEqual(blocks.map(b => b.time), ['12:30','17:59','23:29']);
+  assert.deepEqual(blocks.map(b => b.time), ['12:30','18:14','23:59']);
 });
 
 test('overnight shifts use actual calendar dates and protect next-day plans', () => {
   const schedule = scheduleMonday('20:00','05:00');
   assert.deepEqual(schedule['2026-12-28'].map(b => b.time), ['20:00']);
-  assert.deepEqual(schedule['2026-12-29'].map(b => b.time), ['00:15','04:30']);
+  assert.deepEqual(schedule['2026-12-29'].map(b => b.time), ['00:30','05:00']);
   const protectedDay = scheduleMonday('20:00','05:00', {
     nextBlocks:[{time:'04:30',duration:30}],
     blackouts:[{date:'2026-12-29',start:'00:00',end:'01:00'}]
@@ -165,9 +165,36 @@ test('overnight shifts use actual calendar dates and protect next-day plans', ()
 test('custom cushions reserve the chosen minutes independently of a lunch break', () => {
   for (const cushionMinutes of [10, 15, 20, 30, 45, 90]) {
     const rule = {...days.Monday, blocks: 2, cushionMinutes, breakEnabled:true, breakStart:'12:00', breakEnd:'13:00'};
-    const end = 9 * 60 + 60 + cushionMinutes;
+    const end = 9 * 60 + 30 + cushionMinutes;
     rule.end = new Date(end * 60000).toISOString().slice(11,16);
     const blocks = scheduleMonday(null,null,{dayRules:{Monday:rule}})['2026-12-28'];
     assert.equal(toMinutes(blocks[1].time) - toMinutes(blocks[0].time) - 30,cushionMinutes);
   }
+});
+
+test('the final two-hour block starts at the cutoff and stays on its start date', () => {
+  for (const end of ['23:00','23:30','23:45','23:59']) {
+    const result = scheduleMonday('12:30', end, {projects:[{name:'Film',priority:1,duration:120}]});
+    assert.equal(result['2026-12-28'].at(-1).time, end);
+    assert.equal(result['2026-12-28'].at(-1).duration,120);
+    assert.equal(result['2026-12-29'],undefined);
+  }
+});
+
+test('overnight work protects adjacent mornings inside and outside a generated range', () => {
+  const dayRules = {
+    Monday:{...days.Monday, start:'23:59',end:'23:59',blocks:1,cushion:'tight'},
+    Tuesday:{...days.Tuesday,start:'00:30',end:'05:00',blocks:1,cushion:'tight'}
+  };
+  const input = {dayRules,weekStart:'2026-12-28',rangeEnd:'2026-12-29',projects:[{name:'Film',priority:1,duration:120}]};
+  const result = generateSchedule(input);
+  assert.equal(result.schedules['2026-12-29'][0].time,'02:14');
+  const nextBlocks = [{time:'01:00',duration:60}];
+  assert.equal(generateSchedule({...input,rangeEnd:input.weekStart,nextBlocks}).schedules[input.weekStart],undefined);
+  const previousBlocks = result.schedules[input.weekStart];
+  assert.ok(generateSchedule({...input,weekStart:input.rangeEnd,previousBlocks}).schedules[input.rangeEnd][0].time >= '01:59');
+  const blackouts = [{date:input.rangeEnd,start:'01:00',end:'02:00'}];
+  assert.equal(generateSchedule({...input,blackouts}).schedules[input.weekStart],undefined);
+  Object.assign(dayRules.Tuesday,{breakEnabled:true,breakStart:'01:00',breakEnd:'02:00'});
+  assert.equal(generateSchedule(input).schedules[input.weekStart],undefined);
 });

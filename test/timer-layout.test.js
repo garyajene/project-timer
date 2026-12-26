@@ -107,7 +107,7 @@ test('selected schedule blocks expose a complete editor without Change Length', 
 test('selected block changes save only when they do not conflict', () => {
   const saveSelectedBlock = mainSource.slice(mainSource.indexOf('async function saveSelectedBlock('), mainSource.indexOf('function bindEvents()'));
   assert.match(saveSelectedBlock, /candidateSchedule\[viewedIndex\] = savedBlock/);
-  assert.match(saveSelectedBlock, /findScheduleConflicts\(candidateSchedule\)/);
+  assert.match(saveSelectedBlock, /findScheduleConflicts\(candidateSchedule, toDateKey/);
   assert.match(saveSelectedBlock, /conflicts\.has\(viewedIndex\)/);
   assert.match(saveSelectedBlock, /timerBlockConflictOpen = true/);
   assert.match(saveSelectedBlock, /setScheduleForDate\(toDateKey\(new Date\(\)\), state\.schedule\)/);
