@@ -27,12 +27,12 @@ test('Scheduler rereads visible work-day and cushion settings immediately before
   assert.match(bindEvents, /generate-schedule[\s\S]*synchronizeSchedulerDayRules\(\)/);
 });
 
- test('Scheduler exposes work-day, cushion and a finish cutoff without day types', () => {
+ test('Scheduler exposes work-day, cushion and a start cutoff without day types', () => {
   const page = mainSource.slice(mainSource.indexOf('function schedulerDayCard('), mainSource.indexOf('function notesAndReview'));
-  assert.doesNotMatch(page, /Day type|scheduler-type|Latest project start/);
+  assert.doesNotMatch(page, /Day type|scheduler-type|Latest project finish/);
   assert.match(page, /scheduler-enabled/);
   assert.match(page, /scheduler-cushion/);
-  assert.match(page, /Latest project finish/);
+  assert.match(page, /Latest project start/);
  });
 
 test('saved legacy Off days and cushion preferences survive normalization', () => {

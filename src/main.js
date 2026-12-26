@@ -415,13 +415,21 @@ function getSchedulePosition(date = new Date()) {
   return { currentIndex, previousIndex, nextIndex };
 }
 
-function findScheduleConflicts(blocks) {
+function findScheduleConflicts(blocks, date = null) {
   const conflicts = new Set();
   const sorted = blocks.map((block, index) => ({ index, start: timeToMinutes(block.time), end: timeToMinutes(block.time) + (Number(block.duration) || DEFAULT_BLOCK_MINUTES) })).sort((a, b) => a.start - b.start);
   for (let left = 0; left < sorted.length; left += 1) {
     for (let right = left + 1; right < sorted.length && sorted[right].start < sorted[left].end; right += 1) {
       conflicts.add(sorted[left].index);
       conflicts.add(sorted[right].index);
+    }
+  }
+  if (date) {
+    const previous = getScheduleForDate(addDays(date, -1));
+    const next = getScheduleForDate(addDays(date, 1));
+    for (const { index, start, end } of sorted) {
+      if (previous.some(block => blockEndMinutes(block) > 1440 + start)
+        || next.some(block => timeToMinutes(block.time) + 1440 < end)) conflicts.add(index);
     }
   }
   return conflicts;
@@ -455,8 +463,16 @@ function formatMinutes(minutes) {
   return `${minutes} Minutes`;
 }
 
+function blockEndMinutes(block) {
+  return timeToMinutes(block.time) + (Number(block.duration) || DEFAULT_BLOCK_MINUTES);
+}
+
 function getNextStartTime(block) {
-  return minutesToTime(timeToMinutes(block.time) + (Number(block.duration) || DEFAULT_BLOCK_MINUTES));
+  return minutesToTime(blockEndMinutes(block));
+}
+
+function overnightLabel(block) {
+  return blockEndMinutes(block) >= 1440 ? ' (next day)' : '';
 }
 
 function formatTime(time) {
@@ -588,7 +604,7 @@ function activeBlockCard(current, selectIndex = null, date = new Date()) {
     if (!upcoming) return projectCard('Current Scheduled Block', 'Nothing scheduled right now', 'No future saved blocks', true);
     return `<article class="project-card active-card"${selectionAttributes} data-upcoming-card><p class="eyebrow" data-upcoming-label>${escapeHtml(upcoming.label)}</p><h3 data-card-title>${escapeHtml(upcoming.title)}</h3><p data-card-meta>${escapeHtml(upcoming.meta)}</p></article>`;
   }
-  const scheduledTimes = current.time ? `<div><dt>Start Time</dt><dd>${escapeHtml(formatTime(current.time))}</dd></div><div><dt>End Time</dt><dd>${escapeHtml(formatTime(getNextStartTime(current)))}</dd></div>` : '';
+  const scheduledTimes = current.time ? `<div><dt>Start Time</dt><dd>${escapeHtml(formatTime(current.time))}</dd></div><div><dt>End Time</dt><dd>${escapeHtml(formatTime(getNextStartTime(current)) + overnightLabel(current))}</dd></div>` : '';
   const label = isRunning ? 'Running Timer' : (viewedIndex !== null ? 'Selected Project Block' : 'Current Scheduled Block');
   return `<article class="project-card active-card active-block-card"${selectionAttributes}><p class="eyebrow">${label}</p><h3 data-card-title>${escapeHtml(current.project || QUICK_START_PROJECT)}</h3><p data-card-meta>${escapeHtml(current.title || 'Untitled task')}</p><dl class="active-block-details"><div><dt>Duration</dt><dd>${escapeHtml(formatMinutes(current.duration || DEFAULT_BLOCK_MINUTES))}</dd></div>${scheduledTimes}</dl></article>`;
 }
@@ -607,7 +623,7 @@ function getTimerStatus(current) {
   const actualEnd = hasTimerStarted && projectedEndTime
     ? new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', hour12: true }).format(projectedEndTime)
     : null;
-  const endTime = quickTask?.active && !actualEnd ? '' : ` · ENDS AT ${actualEnd || formatTime(getNextStartTime(current))}`;
+  const endTime = quickTask?.active && !actualEnd ? '' : ` · ENDS AT ${actualEnd || formatTime(getNextStartTime(current)) + overnightLabel(current)}`;
   return `${paused}${name}${endTime}`;
 }
 
@@ -673,7 +689,7 @@ function timerPage() {
   const progress = configuredDurationSeconds > 0 ? Math.max(0, Math.min(1, 1 - (remainingSeconds / configuredDurationSeconds))) : 0;
   const heroProject = current?.project || (state.schedule.length ? 'Between scheduled blocks' : 'Ready when you are');
   const heroTask = current?.title || (current ? 'Focused work' : 'Choose a block or create a quick task');
-  const heroTime = current?.time ? `${formatTime(current.time)} – ${formatTime(getNextStartTime(current))}` : 'Set your focus time below';
+  const heroTime = current?.time ? `${formatTime(current.time)} – ${formatTime(getNextStartTime(current)) + overnightLabel(current)}` : 'Set your focus time below';
   const quickTaskControls = quickTask?.active ? `<div class="quick-task-setup"><button id="close-quick-task" class="escape-close" type="button" aria-label="Cancel and close Quick Task" aria-keyshortcuts="Escape" title="Cancel and close">×</button>${quickTaskNameField()}<fieldset class="preset-group timer-presets"><legend>Duration</legend>${DURATION_PRESETS.map((minutes) => `<button type="button" class="preset-button timer-duration-preset ${configuredDurationSeconds === minutes * 60 ? 'active-preset' : ''}" data-minutes="${minutes}" ${hasTimerStarted ? 'disabled' : ''}>${formatMinutes(minutes)}</button>`).join('')}</fieldset></div>` : '';
   const autoStartControl = `<label class="auto-start-control"><span>Auto-Start</span><input id="auto-start-next-task" type="checkbox" role="switch" aria-label="Auto-Start Next Task" ${state.autoStartNextTask ? 'checked' : ''} /></label>`;
   const timerActions = `<div class="actions timer-actions"><button id="start-button" class="primary" ${canStart ? '' : 'disabled'}>Start</button><button id="stop-button">Pause</button><button id="reset-button" ${canStart ? '' : 'disabled'} aria-label="Clear timer to zero">Reset</button><button id="skip-button">Skip</button>${autoStartControl}${zenBreakControl(inspected || current)}</div>`;
@@ -687,7 +703,7 @@ function timerSchedule() {
   const blocks = state.schedule.map((block, index) => {
     const displayBlock = index === viewedIndex && viewedBlockDraft ? viewedBlockDraft : block;
     const endTime = getNextStartTime(displayBlock);
-    return `<div class="time-block timer-block timer-palette-${index % 4} ${displayBlock.isBreak ? 'break-block' : ''} ${!quickTask?.active && index === selectedIndex ? 'active-task' : ''} ${displayBlock.done ? 'completed-task' : ''}" data-index="${index}" role="button" tabindex="0" aria-label="Edit ${escapeHtml(displayBlock.title || displayBlock.project)}"><input class="schedule-done" data-index="${index}" type="checkbox" ${displayBlock.done ? 'checked' : ''} aria-label="Mark ${escapeHtml(displayBlock.title || displayBlock.project)} complete" /><span class="time"><time>${escapeHtml(formatTime(displayBlock.time))}</time><span aria-hidden="true">→</span><time>${escapeHtml(formatTime(endTime))}</time></span><span class="task-copy"><strong>${escapeHtml(displayBlock.project || 'Task')}</strong><small>${escapeHtml([displayBlock.title || 'Task', formatMinutes(displayBlock.duration), displayBlock.zenBreakMinutes ? `Zen Break: ${formatMinutes(displayBlock.zenBreakMinutes)}` : ''].filter(Boolean).join(' · '))}</small></span></div>`;
+    return `<div class="time-block timer-block timer-palette-${index % 4} ${displayBlock.isBreak ? 'break-block' : ''} ${!quickTask?.active && index === selectedIndex ? 'active-task' : ''} ${displayBlock.done ? 'completed-task' : ''}" data-index="${index}" role="button" tabindex="0" aria-label="Edit ${escapeHtml(displayBlock.title || displayBlock.project)}"><input class="schedule-done" data-index="${index}" type="checkbox" ${displayBlock.done ? 'checked' : ''} aria-label="Mark ${escapeHtml(displayBlock.title || displayBlock.project)} complete" /><span class="time"><time>${escapeHtml(formatTime(displayBlock.time))}</time><span aria-hidden="true">→</span><time>${escapeHtml(formatTime(endTime) + overnightLabel(displayBlock))}</time></span><span class="task-copy"><strong>${escapeHtml(displayBlock.project || 'Task')}</strong><small>${escapeHtml([displayBlock.title || 'Task', formatMinutes(displayBlock.duration), displayBlock.zenBreakMinutes ? `Zen Break: ${formatMinutes(displayBlock.zenBreakMinutes)}` : ''].filter(Boolean).join(' · '))}</small></span></div>`;
   }).join('') || '<p class="empty-state">No saved schedule yet. Plan today on the Today page.</p>';
   return section({ id: 'timer-schedule', title: 'Today’s Saved Schedule', content: `<div class="schedule-list">${blocks}</div>` });
 }
@@ -699,7 +715,7 @@ function timerBlockConflictDialog() {
 
 function conflictModal() {
   if (!conflictModalOpen) return '';
-  const rows = calendarDraft.map((block, index) => `<article class="calendar-block-card ${conflictIndexes.has(index) ? 'conflict-block' : ''}" data-index="${index}">${conflictIndexes.has(index) ? '<strong class="conflict-label">CONFLICT</strong>' : ''}<div class="calendar-card-fields"><label>Project<select class="text-input" disabled>${projectOptions(block.project)}</select></label><label>Task<input class="text-input" value="${escapeHtml(block.title)}" disabled /></label><fieldset><legend>Start Time</legend>${calendarTimeSelector(block, index).replaceAll('calendar-hour', 'conflict-hour').replaceAll('calendar-minute', 'conflict-minute').replaceAll('calendar-period', 'conflict-period')}</fieldset><div class="calendar-timing-summary"><label>Block Length<select class="text-input conflict-duration" data-index="${index}">${DURATION_PRESETS.map((minutes) => `<option value="${minutes}" ${Number(block.duration) === minutes ? 'selected' : ''}>${formatMinutes(minutes)}</option>`).join('')}</select></label><div class="calendar-ends-at"><span>Ends At</span><strong>${escapeHtml(formatTime(getNextStartTime(block)))}</strong></div></div></div><button class="conflict-delete-block" data-index="${index}" type="button">${icon.trash} Cancel block</button></article>`).join('');
+  const rows = calendarDraft.map((block, index) => `<article class="calendar-block-card ${conflictIndexes.has(index) ? 'conflict-block' : ''}" data-index="${index}">${conflictIndexes.has(index) ? '<strong class="conflict-label">CONFLICT</strong>' : ''}<div class="calendar-card-fields"><label>Project<select class="text-input" disabled>${projectOptions(block.project)}</select></label><label>Task<input class="text-input" value="${escapeHtml(block.title)}" disabled /></label><fieldset><legend>Start Time</legend>${calendarTimeSelector(block, index).replaceAll('calendar-hour', 'conflict-hour').replaceAll('calendar-minute', 'conflict-minute').replaceAll('calendar-period', 'conflict-period')}</fieldset><div class="calendar-timing-summary"><label>Block Length<select class="text-input conflict-duration" data-index="${index}">${DURATION_PRESETS.map((minutes) => `<option value="${minutes}" ${Number(block.duration) === minutes ? 'selected' : ''}>${formatMinutes(minutes)}</option>`).join('')}</select></label><div class="calendar-ends-at"><span>Ends At</span><strong>${escapeHtml(formatTime(getNextStartTime(block)) + overnightLabel(block))}</strong></div></div></div><button class="conflict-delete-block" data-index="${index}" type="button">${icon.trash} Cancel block</button></article>`).join('');
   return `<div class="conflict-overlay" role="dialog" aria-modal="true" aria-labelledby="conflict-title"><section class="conflict-dialog"><button id="close-conflict" class="escape-close" type="button" aria-label="Cancel start and close schedule conflict" aria-keyshortcuts="Escape" title="Cancel and close">×</button><p class="eyebrow">Schedule Conflict</p><h2 id="conflict-title">This block conflicts with another scheduled block.</h2><p>Move a block, change its length, cancel a block, or close this window to keep the original schedule.</p><div class="conflict-schedule">${rows}</div><button id="conflict-save" class="primary">Save Schedule</button><p id="conflict-status" class="helper-text" role="status">${conflictIndexes.size ? 'Resolve every highlighted overlap.' : '✓ No conflicts'}</p></section></div>`;
 }
 
@@ -746,7 +762,7 @@ function todayPlanner() {
     const palette = ['coral', 'blue', 'lavender', 'mint', 'peach'];
     const taskName = block.title || block.project || 'Task';
     const sceneScale = (1 - index * .018).toFixed(3);
-    return `<article class="today-schedule-row perspective-item today-card-${palette[index % palette.length]} ${selectedTodayIndex === index ? 'is-selected' : ''}" style="--scene-x:${(index * 1.5).toFixed(2)}rem;--scene-z:${index * -10}px;--scene-scale:${sceneScale}" data-today-index="${index}" role="button" tabindex="0" aria-expanded="${selectedTodayIndex === index}" aria-label="${escapeHtml(`${taskName}, ${formatTime(block.time)} to ${formatTime(endTime)}`)}"><div class="today-card-time"><time datetime="${escapeHtml(block.time)}">${escapeHtml(formatTime(block.time))}</time><span aria-hidden="true">–</span><time datetime="${escapeHtml(endTime)}">${escapeHtml(formatTime(endTime))}</time></div><h4>${escapeHtml(taskName)}</h4>${block.title && block.project ? `<p class="today-card-project"><span aria-hidden="true"></span>${escapeHtml(block.project)}</p>` : ''}<dl class="today-block-details"><div><dt>Start:</dt><dd><time datetime="${escapeHtml(block.time)}">${escapeHtml(formatTime(block.time))}</time></dd></div><div><dt>End:</dt><dd><time datetime="${escapeHtml(endTime)}">${escapeHtml(formatTime(endTime))}</time></dd></div><div><dt>Duration:</dt><dd>${escapeHtml(formatMinutes(duration))}</dd></div></dl>${selectedTodayIndex === index ? `<div class="today-expanded-detail"><strong>${block.done ? 'Completed' : 'Scheduled'}</strong><span>${escapeHtml(block.project || 'No project')}</span><a href="#calendar" data-open-calendar-date="${toDateKey(now)}">Open in Calendar</a></div>` : ''}</article>`;
+    return `<article class="today-schedule-row perspective-item today-card-${palette[index % palette.length]} ${selectedTodayIndex === index ? 'is-selected' : ''}" style="--scene-x:${(index * 1.5).toFixed(2)}rem;--scene-z:${index * -10}px;--scene-scale:${sceneScale}" data-today-index="${index}" role="button" tabindex="0" aria-expanded="${selectedTodayIndex === index}" aria-label="${escapeHtml(`${taskName}, ${formatTime(block.time)} to ${formatTime(endTime) + overnightLabel(block)}`)}"><div class="today-card-time"><time datetime="${escapeHtml(block.time)}">${escapeHtml(formatTime(block.time))}</time><span aria-hidden="true">–</span><time datetime="${escapeHtml(endTime)}">${escapeHtml(formatTime(endTime) + overnightLabel(block))}</time></div><h4>${escapeHtml(taskName)}</h4>${block.title && block.project ? `<p class="today-card-project"><span aria-hidden="true"></span>${escapeHtml(block.project)}</p>` : ''}<dl class="today-block-details"><div><dt>Start:</dt><dd><time datetime="${escapeHtml(block.time)}">${escapeHtml(formatTime(block.time))}</time></dd></div><div><dt>End:</dt><dd><time datetime="${escapeHtml(endTime)}">${escapeHtml(formatTime(endTime) + overnightLabel(block))}</time></dd></div><div><dt>Duration:</dt><dd>${escapeHtml(formatMinutes(duration))}</dd></div></dl>${selectedTodayIndex === index ? `<div class="today-expanded-detail"><strong>${block.done ? 'Completed' : 'Scheduled'}</strong><span>${escapeHtml(block.project || 'No project')}</span><a href="#calendar" data-open-calendar-date="${toDateKey(now)}">Open in Calendar</a></div>` : ''}</article>`;
   }).join('') || '<p class="empty-state today-empty-state">Nothing scheduled for today.</p>';
   return `<section id="today" class="today-overview"><header class="today-page-heading"><p class="today-kicker">Make today count</p><h2>TODAY</h2><p>What am I doing today?</p></header><div class="presentation-toggle" role="group" aria-label="Today presentation"><button type="button" data-today-presentation="standard" aria-pressed="${todayPresentation === 'standard'}">Standard</button><button type="button" data-today-presentation="three-d" aria-pressed="${todayPresentation === 'three-d'}">3D</button></div><div class="today-agenda"><div class="today-agenda-heading"><h3>TODAY’S SCHEDULE</h3><span>${schedule.length} ${schedule.length === 1 ? 'task' : 'tasks'}</span></div><div class="today-schedule-list ${todayPresentation === 'three-d' ? 'perspective-viewport today-3d-track' : ''}" data-perspective-viewport>${rows}</div></div></section>`;
 }
@@ -771,7 +787,7 @@ function getWeekTimelineBounds(days) {
   const blocks = days.flatMap((day) => day.blocks);
   if (!blocks.length) return { start: 8 * 60, end: 18 * 60 };
   const earliest = Math.min(...blocks.map((block) => timeToMinutes(block.time)));
-  const latest = Math.max(...blocks.map((block) => timeToMinutes(getNextStartTime(block))));
+  const latest = Math.max(...blocks.map((block) => blockEndMinutes(block)));
   const start = Math.max(0, Math.floor(earliest / 60) * 60);
   return { start, end: Math.min(24 * 60, Math.max(Math.ceil(latest / 60) * 60, start + 60)) };
 }
@@ -792,7 +808,7 @@ function weekView(dateKey) {
   const times = Array.from({ length: hourCount + 1 }, (_, index) => `<time style="--hour-row: ${index + 1}">${escapeHtml(formatTime(minutesToTime(start + index * 60)))}</time>`).join('');
   const columns = days.map(({ day, blocks }) => `<div class="week-day-column" aria-label="${day}">${blocks.map((block) => {
     const blockStart = Math.max(start, timeToMinutes(block.time));
-    const blockEnd = Math.min(end, timeToMinutes(getNextStartTime(block)));
+    const blockEnd = Math.min(end, blockEndMinutes(block));
     const top = ((blockStart - start) / (end - start)) * 100;
     const height = Math.max(((blockEnd - blockStart) / (end - start)) * 100, 2);
     return `<button type="button" class="calendar-task week-task" data-calendar-task-time="${escapeHtml(block.time)}" style="--task-top: ${top}%; --task-height: ${height}%" aria-label="${escapeHtml(`${block.project || 'Task'}, ${formatTime(block.time)}`)}"><span class="time">${escapeHtml(formatTime(block.time))}</span><strong>${escapeHtml(block.project || 'Task')}</strong>${block.title ? `<small>${escapeHtml(block.title)}</small>` : ''}</button>`;
@@ -818,7 +834,7 @@ function monthView(dateKey) {
 
 function calendarDetailsPanel(dateKey = selectedCalendarDate) {
   const blocks = getScheduleForDate(dateKey);
-  const items = blocks.map((block) => `<li class="calendar-color-${projectSettings(block.project).color}"><div><strong>${escapeHtml(block.title || block.project || 'Task')}</strong><span>${escapeHtml(block.project || 'No project')}</span></div><time>${escapeHtml(formatTime(block.time))}–${escapeHtml(formatTime(getNextStartTime(block)))}</time></li>`).join('');
+  const items = blocks.map((block) => `<li class="calendar-color-${projectSettings(block.project).color}"><div><strong>${escapeHtml(block.title || block.project || 'Task')}</strong><span>${escapeHtml(block.project || 'No project')}</span></div><time>${escapeHtml(formatTime(block.time))}–${escapeHtml(formatTime(getNextStartTime(block)) + overnightLabel(block))}</time></li>`).join('');
   return `<aside class="calendar-details-panel" aria-live="polite" aria-labelledby="calendar-detail-title"><p class="eyebrow">Selected date</p><h3 id="calendar-detail-title">${escapeHtml(formatDateLabel(dateKey))}</h3><ul>${items || '<li class="empty-detail">Nothing scheduled.</li>'}</ul><button type="button" data-plan-selected-date>Plan this day</button></aside>`;
 }
 
@@ -870,7 +886,7 @@ function perspectiveDayView(dateKey) {
   const blocks = getScheduleForDate(dateKey);
   const cards = blocks.map((block, index) => {
     const sceneScale = (1 - index * .018).toFixed(3);
-    return `<button type="button" class="perspective-item day-3d-card" ${index === 0 ? 'data-calendar-callout-target' : ''} data-calendar-task-time="${escapeHtml(block.time)}" style="--scene-x:${(index * 1.5).toFixed(2)}rem;--scene-z:${index * -10}px;--scene-scale:${sceneScale}"><span>${escapeHtml(formatTime(block.time))}–${escapeHtml(formatTime(getNextStartTime(block)))}</span><strong>${escapeHtml(block.title || block.project || 'Task')}</strong><small>${escapeHtml(block.project || formatMinutes(block.duration))}</small><b>${index + 1}</b></button>`;
+    return `<button type="button" class="perspective-item day-3d-card" ${index === 0 ? 'data-calendar-callout-target' : ''} data-calendar-task-time="${escapeHtml(block.time)}" style="--scene-x:${(index * 1.5).toFixed(2)}rem;--scene-z:${index * -10}px;--scene-scale:${sceneScale}"><span>${escapeHtml(formatTime(block.time))}–${escapeHtml(formatTime(getNextStartTime(block)) + overnightLabel(block))}</span><strong>${escapeHtml(block.title || block.project || 'Task')}</strong><small>${escapeHtml(block.project || formatMinutes(block.duration))}</small><b>${index + 1}</b></button>`;
   }).join('') || '<p class="empty-state day-callout-target" data-calendar-callout-target>Nothing scheduled. Use “Plan this day” to add a block.</p>';
   return `<div class="calendar-full-view perspective-calendar"><div class="calendar-view-heading"><h3>${escapeHtml(formatDateLabel(dateKey))}</h3><div class="actions"><button id="calendar-prev">Previous Day</button><button id="calendar-next">Next Day</button></div></div><div class="perspective-stage"><div class="perspective-viewport day-3d-track" data-perspective-viewport aria-label="3D schedule for ${escapeHtml(formatDateLabel(dateKey))}">${cards}</div>${calendarCallout()}${calendarDetailsPanel(dateKey)}</div></div>`;
 }
@@ -885,9 +901,9 @@ function calendarTimeSelector(block, index) {
 }
 
 function calendarPlanner() {
-  const draftConflicts = findScheduleConflicts(calendarDraft);
+  const draftConflicts = findScheduleConflicts(calendarDraft, calendarDate);
   const rows = calendarDraft.map((block, index) => {
-    return `<article class="calendar-block-card ${draftConflicts.has(index) ? 'conflict-block' : ''}" data-index="${index}">${draftConflicts.has(index) ? '<strong class="conflict-label">OVERLAPS ANOTHER BLOCK</strong>' : ''}<div class="calendar-card-fields"><label>Project<select class="text-input calendar-project project-select" data-index="${index}" required>${projectOptions(block.project)}</select></label><label>Task <span class="optional-label">(optional)</span><input class="text-input calendar-title" data-index="${index}" value="${escapeHtml(block.title)}" placeholder="Task description" /></label><fieldset><legend>Start Time</legend>${calendarTimeSelector(block, index)}</fieldset><div class="calendar-timing-summary"><label>Block Length<select class="text-input calendar-duration" data-index="${index}" aria-label="Block Length">${[...new Set([...CALENDAR_DURATION_OPTIONS, block.duration])].sort((a, b) => a - b).map((minutes) => `<option value="${minutes}" ${block.duration === minutes ? 'selected' : ''}>${formatMinutes(minutes)}</option>`).join('')}</select></label><div class="calendar-ends-at" aria-live="polite"><span>Ends At</span><strong data-calendar-end-time="${index}">${escapeHtml(formatTime(getNextStartTime(block)))}</strong></div></div></div><button class="calendar-delete-block" data-index="${index}" aria-label="Delete project block">${icon.trash} Delete</button></article>`;
+    return `<article class="calendar-block-card ${draftConflicts.has(index) ? 'conflict-block' : ''}" data-index="${index}">${draftConflicts.has(index) ? '<strong class="conflict-label">OVERLAPS ANOTHER BLOCK</strong>' : ''}<div class="calendar-card-fields"><label>Project<select class="text-input calendar-project project-select" data-index="${index}" required>${projectOptions(block.project)}</select></label><label>Task <span class="optional-label">(optional)</span><input class="text-input calendar-title" data-index="${index}" value="${escapeHtml(block.title)}" placeholder="Task description" /></label><fieldset><legend>Start Time</legend>${calendarTimeSelector(block, index)}</fieldset><div class="calendar-timing-summary"><label>Block Length<select class="text-input calendar-duration" data-index="${index}" aria-label="Block Length">${[...new Set([...CALENDAR_DURATION_OPTIONS, block.duration])].sort((a, b) => a - b).map((minutes) => `<option value="${minutes}" ${block.duration === minutes ? 'selected' : ''}>${formatMinutes(minutes)}</option>`).join('')}</select></label><div class="calendar-ends-at" aria-live="polite"><span>Ends At</span><strong data-calendar-end-time="${index}">${escapeHtml(formatTime(getNextStartTime(block)) + overnightLabel(block))}</strong></div></div></div><button class="calendar-delete-block" data-index="${index}" aria-label="Delete project block">${icon.trash} Delete</button></article>`;
   }).join('') || '<p class="empty-state">No blocks planned for this date.</p>';
   return `<div class="calendar-planner"><div class="schedule-list">${rows}</div><div class="calendar-editor-actions"><button id="calendar-add-block" class="add-button"><span>${icon.plus}</span> Add Project Block</button><button id="calendar-save" class="primary save-button">Save Schedule</button></div>${saveStatus()}</div>`;
 }
@@ -961,7 +977,7 @@ function schedulerDayCard(day, rule, date = '') {
     <div>${cushionPresets.map(({minutes}) => `<button type="button" data-gap="${minutes}" aria-pressed="${!custom && gap === minutes}" aria-label="${minutes} minutes">${minutes}</button>`).join('')}</div>
     <label>Custom cushion (optional)<input class="text-input scheduler-cushion" type="number" placeholder="Enter minutes" min="1" step="1" data-preset="${custom ? 45 : gap}" value="${custom ? gap : ''}"></label>
   </fieldset>`;
-  return `<article class="scheduler-day ${!rule.enabled ? 'scheduler-day-off' : ''}" data-day="${day}" ${date ? `data-planner-rule="${date}"` : ''}><header><strong>${day}</strong><span>${!rule.enabled ? 'Off day' : 'Work day'}</span></header><label class="scheduler-break-toggle"><input class="scheduler-enabled" type="checkbox" role="switch" ${rule.enabled ? 'checked' : ''}><span>Work day</span></label><label>Earliest start<input class="text-input scheduler-start" type="time" value="${rule.start}"></label><label>Latest project finish<input class="text-input scheduler-end" type="time" value="${rule.end}"></label><label>Blocks<input class="text-input scheduler-blocks" type="number" min="0" max="12" value="${rule.blocks}"></label>${cushionControls}<label class="scheduler-break-toggle"><input class="scheduler-break-enabled" type="checkbox" role="switch" ${rule.breakEnabled ? 'checked' : ''}><span>Add a break</span></label><div class="scheduler-break-times ${rule.breakEnabled ? '' : 'disabled-field'}"><label>Break starts<input class="text-input scheduler-break-start" type="time" value="${rule.breakStart}" ${rule.breakEnabled ? '' : 'disabled'}></label><label>Break ends<input class="text-input scheduler-break-end" type="time" value="${rule.breakEnd}" ${rule.breakEnabled ? '' : 'disabled'}></label></div></article>`;
+  return `<article class="scheduler-day ${!rule.enabled ? 'scheduler-day-off' : ''}" data-day="${day}" ${date ? `data-planner-rule="${date}"` : ''}><header><strong>${day}</strong><span>${!rule.enabled ? 'Off day' : 'Work day'}</span></header><label class="scheduler-break-toggle"><input class="scheduler-enabled" type="checkbox" role="switch" ${rule.enabled ? 'checked' : ''}><span>Work day</span></label><label>Earliest start<input class="text-input scheduler-start" type="time" value="${rule.start}"></label><label>Latest project start<input class="text-input scheduler-end" type="time" value="${rule.end}"></label><label>Blocks<input class="text-input scheduler-blocks" type="number" min="0" max="12" value="${rule.blocks}"></label>${cushionControls}<label class="scheduler-break-toggle"><input class="scheduler-break-enabled" type="checkbox" role="switch" ${rule.breakEnabled ? 'checked' : ''}><span>Add a break</span></label><div class="scheduler-break-times ${rule.breakEnabled ? '' : 'disabled-field'}"><label>Break starts<input class="text-input scheduler-break-start" type="time" value="${rule.breakStart}" ${rule.breakEnabled ? '' : 'disabled'}></label><label>Break ends<input class="text-input scheduler-break-end" type="time" value="${rule.breakEnd}" ${rule.breakEnabled ? '' : 'disabled'}></label></div></article>`;
 }
 
 function plannerRule(date) {
@@ -1012,7 +1028,7 @@ function schedulerPage() {
   const weekEnd = schedulerRangeEnd || addDays(weekStart, 6);
   const dayRows = weekDays.map(day => schedulerDayCard(day, settings.days[day])).join('');
   const blackoutRows = settings.blackouts.map((item, index) => `<article class="blackout-row"><label>When<select class="text-input blackout-recurring" data-index="${index}"><option value="date" ${item.recurring ? '' : 'selected'}>This date</option><option value="daily" ${item.recurring ? 'selected' : ''}>Every day</option></select></label><label>Date<input class="text-input blackout-date" data-index="${index}" type="date" value="${escapeHtml(item.date || '')}" ${item.recurring ? 'disabled' : ''}></label><label>Starts<input class="text-input blackout-start" data-index="${index}" type="time" value="${escapeHtml(item.start || '16:00')}"></label><label>Ends<input class="text-input blackout-end" data-index="${index}" type="time" value="${escapeHtml(item.end || '19:00')}"></label><label>Name<input class="text-input blackout-name" data-index="${index}" value="${escapeHtml(item.name || '')}" placeholder="Food, trip, meeting…"></label><button class="delete-blackout" data-index="${index}">${icon.trash} Delete</button></article>`).join('') || '<p class="empty-state">No blackout dates yet.</p>';
-  return `${section({ id: 'scheduler', title: schedulerMode === 'month' ? 'Build My Month' : schedulerMode === 'repeat' ? 'Repeat Week' : 'Build My Week', eyebrow: 'You shape the time. The scheduler chooses the work.', content: `<div class="calendar-tabs" role="group" aria-label="Schedule planning mode"><button type="button" data-scheduler-mode="week" aria-pressed="${schedulerMode === 'week'}">Build My Week</button><button type="button" data-scheduler-mode="month" aria-pressed="${schedulerMode === 'month'}">Build My Month</button><button type="button" data-scheduler-mode="repeat" aria-pressed="${schedulerMode === 'repeat'}">Repeat Week</button></div>${schedulerMode === 'month' ? `<div class="calendar-tabs" role="group" aria-label="Month schedule span"><button type="button" data-month-span="month" aria-pressed="${schedulerMonthSpan === 'month'}">Through Month End</button><button type="button" data-month-span="30-days" aria-pressed="${schedulerMonthSpan === '30-days'}">30-Day Schedule</button></div><p class="helper-text">Start today or choose another date. Through Month End covers the rest of that month; 30-Day Schedule includes the start date and the following 29 days.</p>` : ''}${schedulerMode === 'repeat' ? `<div class="generate-controls"><label>Source week (choose any day)<input id="repeat-source" class="text-input" type="date" value="${schedulerRepeatSource || getWeekStart(toDateKey(new Date()))}"></label><label>Number of future weeks<input id="repeat-weeks" class="text-input" type="number" min="1" max="52" value="${schedulerRepeatWeeks}"></label></div><p class="helper-text">Copy this Monday–Sunday week’s projects and times into future weeks. Completed blocks become unfinished. Change the end date below to repeat through a specific date. Blocks that conflict with protected time or your daily settings are skipped and reported.</p>` : ''}<p class="helper-text">Set each day before generating. Block lengths come from Projects, and cushion sets the minimum gap. Pick a preset or enter your own minutes. Lunch and other scheduled breaks stay separate. Blocks spread across your available hours. A finish earlier than the start falls on the next day. Breaks stay protected. Priority automatically means more often.</p>${schedulerMode === 'week' ? `<div class="scheduler-days">${dayRows}</div>` : schedulerMonthPlanner()}` })}${section({ id: 'blackouts', title: 'Blackout Dates', eyebrow: 'Protected time', content: `<div class="blackout-list">${blackoutRows}</div><button id="add-blackout" class="add-button">${icon.plus} Add Blackout</button>` })}${section({ id: 'generate-week', title: 'Generate Schedule', eyebrow: 'Priority-weighted random picker', content: `<div class="generate-controls"><div class="scheduler-date-control"><label>Start date<input id="scheduler-week" class="text-input" type="date" min="${schedulerToday}" value="${weekStart}" ${schedulerMode === 'repeat' ? 'disabled' : ''}></label><button class="date-picker-button" type="button" data-date-picker="scheduler-week" ${schedulerMode === 'repeat' ? 'disabled' : ''}>Choose Start Date</button></div><div class="scheduler-date-control"><label>End date<input id="scheduler-week-end" class="text-input" type="date" min="${weekStart}" value="${weekEnd}"></label><button class="date-picker-button" type="button" data-date-picker="scheduler-week-end">Choose End Date</button></div><button id="generate-schedule" class="primary">${schedulerMode === 'repeat' ? 'Confirm & Save Copies' : schedulerMode === 'month' ? 'Build My Month' : 'Build My Week'}</button></div><p id="scheduler-range-summary" class="helper-text">This schedule covers ${escapeHtml(formatDateLabel(weekStart, { month: 'long', day: 'numeric', year: 'numeric' }))} through ${escapeHtml(formatDateLabel(weekEnd, { month: 'long', day: 'numeric', year: 'numeric' }))}.</p><div id="scheduler-date-preview">${schedulerDatePreview(weekStart, weekEnd)}</div><p id="scheduler-status" class="helper-text" role="status"></p>` })}`;
+  return `${section({ id: 'scheduler', title: schedulerMode === 'month' ? 'Build My Month' : schedulerMode === 'repeat' ? 'Repeat Week' : 'Build My Week', eyebrow: 'You shape the time. The scheduler chooses the work.', content: `<div class="calendar-tabs" role="group" aria-label="Schedule planning mode"><button type="button" data-scheduler-mode="week" aria-pressed="${schedulerMode === 'week'}">Build My Week</button><button type="button" data-scheduler-mode="month" aria-pressed="${schedulerMode === 'month'}">Build My Month</button><button type="button" data-scheduler-mode="repeat" aria-pressed="${schedulerMode === 'repeat'}">Repeat Week</button></div>${schedulerMode === 'month' ? `<div class="calendar-tabs" role="group" aria-label="Month schedule span"><button type="button" data-month-span="month" aria-pressed="${schedulerMonthSpan === 'month'}">Through Month End</button><button type="button" data-month-span="30-days" aria-pressed="${schedulerMonthSpan === '30-days'}">30-Day Schedule</button></div><p class="helper-text">Start today or choose another date. Through Month End covers the rest of that month; 30-Day Schedule includes the start date and the following 29 days.</p>` : ''}${schedulerMode === 'repeat' ? `<div class="generate-controls"><label>Source week (choose any day)<input id="repeat-source" class="text-input" type="date" value="${schedulerRepeatSource || getWeekStart(toDateKey(new Date()))}"></label><label>Number of future weeks<input id="repeat-weeks" class="text-input" type="number" min="1" max="52" value="${schedulerRepeatWeeks}"></label></div><p class="helper-text">Copy this Monday–Sunday week’s projects and times into future weeks. Completed blocks become unfinished. Change the end date below to repeat through a specific date. Blocks that conflict with protected time or your daily settings are skipped and reported.</p>` : ''}<p class="helper-text">Set each day before generating. Block lengths come from Projects, and cushion sets the minimum gap. Pick a preset or enter your own minutes. Lunch and other scheduled breaks stay separate. Blocks spread across your available hours. The last block can start at the cutoff and finish the next day. An earlier cutoff time means an overnight shift. Breaks stay protected. Priority automatically means more often.</p>${schedulerMode === 'week' ? `<div class="scheduler-days">${dayRows}</div>` : schedulerMonthPlanner()}` })}${section({ id: 'blackouts', title: 'Blackout Dates', eyebrow: 'Protected time', content: `<div class="blackout-list">${blackoutRows}</div><button id="add-blackout" class="add-button">${icon.plus} Add Blackout</button>` })}${section({ id: 'generate-week', title: 'Generate Schedule', eyebrow: 'Priority-weighted random picker', content: `<div class="generate-controls"><div class="scheduler-date-control"><label>Start date<input id="scheduler-week" class="text-input" type="date" min="${schedulerToday}" value="${weekStart}" ${schedulerMode === 'repeat' ? 'disabled' : ''}></label><button class="date-picker-button" type="button" data-date-picker="scheduler-week" ${schedulerMode === 'repeat' ? 'disabled' : ''}>Choose Start Date</button></div><div class="scheduler-date-control"><label>End date<input id="scheduler-week-end" class="text-input" type="date" min="${weekStart}" value="${weekEnd}"></label><button class="date-picker-button" type="button" data-date-picker="scheduler-week-end">Choose End Date</button></div><button id="generate-schedule" class="primary">${schedulerMode === 'repeat' ? 'Confirm & Save Copies' : schedulerMode === 'month' ? 'Build My Month' : 'Build My Week'}</button></div><p id="scheduler-range-summary" class="helper-text">This schedule covers ${escapeHtml(formatDateLabel(weekStart, { month: 'long', day: 'numeric', year: 'numeric' }))} through ${escapeHtml(formatDateLabel(weekEnd, { month: 'long', day: 'numeric', year: 'numeric' }))}.</p><div id="scheduler-date-preview">${schedulerDatePreview(weekStart, weekEnd)}</div><p id="scheduler-status" class="helper-text" role="status"></p>` })}`;
 }
 
 function notesAndReview() {
@@ -1182,18 +1198,22 @@ function setupPerspectiveController() {
     calloutDot.setAttribute('cy', endY);
   };
   let frame = 0;
-  const weeks = viewport.matches('.week-3d-track, .month-3d-track');
+  const waterfall = viewport.matches('.week-3d-track, .month-3d-track, .day-3d-track');
   const update = () => {
     frame = 0;
-    const focus = viewport.scrollTop + viewport.clientHeight * (weeks ? .5 : .58);
-    const pitch = weeks && items.length > 1 ? items[1].offsetTop - items[0].offsetTop : 0;
-    items.forEach((item) => {
+    const focus = viewport.scrollTop + viewport.clientHeight * (waterfall ? .5 : .58);
+    const centers = waterfall ? items.map(item => item.offsetTop + item.offsetHeight / 2) : [];
+    let closest = 0;
+    items.forEach((item, index) => {
       // Use layout coordinates rather than the transformed client rect. Reading a
       // transform to calculate its next transform creates a feedback loop while
       // scrolling, which made edge rows flicker or briefly disappear.
-      const itemCenter = item.offsetTop + item.offsetHeight / 2;
-      if (pitch > 0) {
-        // A cosine crossfade gives adjacent weeks equal depth halfway between centers.
+      const itemCenter = centers[index] ?? (item.offsetTop + item.offsetHeight / 2);
+      if (waterfall) {
+        const neighbor = centers[index + (itemCenter < focus ? 1 : -1)];
+        const pitch = Math.abs(neighbor - itemCenter) || item.offsetHeight || 1;
+        if (Math.abs(itemCenter - focus) < Math.abs(centers[closest] - focus)) closest = index;
+        // A cosine crossfade gives adjacent cards equal depth halfway between centers.
         const offset = Math.min(1, Math.abs(itemCenter - focus) / pitch);
         const lift = (1 + Math.cos(Math.PI * offset)) / 2;
         item.style.setProperty('--week-focus', lift.toFixed(4));
@@ -1206,6 +1226,13 @@ function setupPerspectiveController() {
       item.style.setProperty('--perspective-direction', Math.max(-1, Math.min(1, signedDistance)).toFixed(3));
       item.classList.toggle('is-visual-focus', distance < .22);
     });
+    if (items.length && viewport.classList.contains('day-3d-track')) {
+      const target = viewport.querySelector('[data-calendar-callout-target]');
+      if (target !== items[closest]) {
+        target?.removeAttribute('data-calendar-callout-target');
+        items[closest].setAttribute('data-calendar-callout-target', '');
+      }
+    }
     updateCallout();
   };
   const requestUpdate = () => { if (!frame) frame = requestAnimationFrame(update); };
@@ -1220,6 +1247,9 @@ function setupPerspectiveController() {
   const selected = viewport.querySelector('.is-selected')?.closest('.perspective-item');
   // A smooth scroll here used to overlap the next full render when users
   // clicked dates quickly, leaving cards in stale hover/focus-looking poses.
+  if (viewport.classList.contains('day-3d-track') && items.length) {
+    viewport.scrollTop = items[0].offsetTop + (items[0].offsetHeight - viewport.clientHeight) / 2;
+  }
   selected?.scrollIntoView({ block: 'center', behavior: 'auto' });
   requestUpdate();
 }
@@ -1461,7 +1491,7 @@ function startTimer({ playStartSound = true } = {}) {
     pendingStartDuration = requestedDuration;
     calendarDate = toDateKey(new Date());
     calendarDraft = cloneSchedule(state.schedule.filter((block) => !block.isBreak));
-    conflictIndexes = new Set([...findScheduleConflicts(calendarDraft), ...startConflicts]);
+    conflictIndexes = new Set([...findScheduleConflicts(calendarDraft, calendarDate), ...startConflicts]);
     render();
     return;
   }
@@ -1759,7 +1789,7 @@ async function saveSelectedBlock() {
   }
   const candidateSchedule = cloneSchedule(state.schedule);
   candidateSchedule[viewedIndex] = savedBlock;
-  const conflicts = findScheduleConflicts(candidateSchedule);
+  const conflicts = findScheduleConflicts(candidateSchedule, toDateKey(new Date()));
   if (conflicts.has(viewedIndex)) {
     timerBlockConflictOpen = true;
     timerBlockSaveMessage = 'Not saved because this project overlaps another project.';
@@ -1867,7 +1897,7 @@ function bindEvents() {
     const minute = Number(document.querySelector(`.conflict-minute[data-index="${index}"]`)?.value || 0);
     const period = document.querySelector(`.conflict-period[data-index="${index}"]`)?.dataset.period || 'AM';
     calendarDraft[index].time = `${String((hour % 12) + (period === 'PM' ? 12 : 0)).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-    conflictIndexes = findScheduleConflicts(calendarDraft);
+    conflictIndexes = findScheduleConflicts(calendarDraft, calendarDate);
     render();
   };
   document.querySelectorAll('.conflict-hour, .conflict-minute').forEach((input) => input.addEventListener('change', (event) => updateConflictTime(Number(event.target.dataset.index))));
@@ -1877,16 +1907,16 @@ function bindEvents() {
   }));
   document.querySelectorAll('.conflict-duration').forEach((input) => input.addEventListener('change', (event) => {
     calendarDraft[Number(event.target.dataset.index)].duration = Number(event.target.value);
-    conflictIndexes = findScheduleConflicts(calendarDraft);
+    conflictIndexes = findScheduleConflicts(calendarDraft, calendarDate);
     render();
   }));
   document.querySelectorAll('.conflict-delete-block').forEach((button) => button.addEventListener('click', (event) => {
     calendarDraft.splice(Number(event.currentTarget.dataset.index), 1);
-    conflictIndexes = findScheduleConflicts(calendarDraft);
+    conflictIndexes = findScheduleConflicts(calendarDraft, calendarDate);
     render();
   }));
   document.querySelector('#conflict-save')?.addEventListener('click', async () => {
-    conflictIndexes = findScheduleConflicts(calendarDraft);
+    conflictIndexes = findScheduleConflicts(calendarDraft, calendarDate);
     if (!conflictIndexes.size && pendingStart) {
       const start = currentLocalMinutes();
       const end = start + (pendingStartDuration / 60);
@@ -2162,8 +2192,8 @@ function bindEvents() {
       let result;
       try {
         result = schedulerMode === 'repeat'
-          ? repeatWeek({ sourceStart: schedulerRepeatSource, rangeEnd: weekEnd, schedules: Object.fromEntries(Array.from({ length: 7 }, (_, offset) => { const date = addDays(schedulerRepeatSource, offset); return [date, getScheduleForDate(date)]; })), dayRules: state.schedulerSettings.days, dateRules: {...state.schedulerSettings.dateRules, ...repeatRules}, draftSchedules: repeatDrafts, blackouts: state.schedulerSettings.blackouts })
-          : generateSchedule({ now, started, nextBlocks, weekStart, rangeEnd: weekEnd, dayRules: state.schedulerSettings.days, dateRules: state.schedulerSettings.dateRules, blackouts: state.schedulerSettings.blackouts, projects: state.projects.map((name) => ({ name, priority: projectSettings(name).priority, duration: projectSettings(name).defaultDuration || DEFAULT_BLOCK_MINUTES })), seed });
+          ? repeatWeek({ nextBlocks, sourceStart: schedulerRepeatSource, rangeEnd: weekEnd, schedules: Object.fromEntries(Array.from({ length: 7 }, (_, offset) => { const date = addDays(schedulerRepeatSource, offset); return [date, getScheduleForDate(date)]; })), dayRules: state.schedulerSettings.days, dateRules: {...state.schedulerSettings.dateRules, ...repeatRules}, draftSchedules: repeatDrafts, blackouts: state.schedulerSettings.blackouts })
+          : generateSchedule({ now, started, previousBlocks: getScheduleForDate(addDays(weekStart, -1)), nextBlocks, weekStart, rangeEnd: weekEnd, dayRules: state.schedulerSettings.days, dateRules: state.schedulerSettings.dateRules, blackouts: state.schedulerSettings.blackouts, projects: state.projects.map((name) => ({ name, priority: projectSettings(name).priority, duration: projectSettings(name).defaultDuration || DEFAULT_BLOCK_MINUTES })), seed });
       } catch (error) {
         const status = document.querySelector('#scheduler-status');
         if (status) status.textContent = error instanceof Error ? error.message : 'The schedule could not be generated safely. Please review your hours and try again.';
@@ -2189,7 +2219,7 @@ function bindEvents() {
       scheduleGenerationMessage = `Your schedule is ready: ${total} blocks created for ${formatDateLabel(weekStart, { month: 'long', day: 'numeric' })} through ${formatDateLabel(weekEnd, { month: 'long', day: 'numeric', year: 'numeric' })}.`;
       if (result.unfilled.length) {
         const missing = result.unfilled.reduce((sum, item) => sum + item.missingBlocks, 0);
-        scheduleGenerationMessage += ` ${missing} requested block${missing === 1 ? '' : 's'} could not fit on ${result.unfilled.map((item) => item.date).join(', ')} within your hours, cushion, and protected breaks. Try fewer blocks, shorter project durations, a tighter cushion, or a later finish.`;
+        scheduleGenerationMessage += ` ${missing} requested block${missing === 1 ? '' : 's'} could not fit on ${result.unfilled.map((item) => item.date).join(', ')} within your hours, cushion, and protected breaks. Try fewer blocks, shorter project durations, a tighter cushion, or a later start cutoff.`;
       }
       calendarDate = weekStart;
       selectedCalendarDate = calendarDate;
@@ -2278,7 +2308,7 @@ function bindEvents() {
         scheduleSaveMessage = 'Choose a start time that has not already passed.';
         return render();
       }
-      const conflicts = findScheduleConflicts(calendarDraft);
+      const conflicts = findScheduleConflicts(calendarDraft, calendarDate);
       if (conflicts.size) {
         conflictIndexes = conflicts;
         scheduleSaveMessage = 'Resolve every highlighted overlap before saving.';
@@ -2294,7 +2324,7 @@ function bindEvents() {
     document.querySelectorAll('.calendar-title').forEach((input) => input.addEventListener('input', (event) => { calendarDraft[event.target.dataset.index].title = event.target.value; }));
     const updateCalendarEndTime = (index) => {
       const endTime = document.querySelector(`[data-calendar-end-time="${index}"]`);
-      if (endTime) endTime.textContent = formatTime(getNextStartTime(calendarDraft[index]));
+      if (endTime) endTime.textContent = formatTime(getNextStartTime(calendarDraft[index])) + overnightLabel(calendarDraft[index]);
     };
     document.querySelectorAll('.calendar-duration').forEach((input) => input.addEventListener('change', (event) => {
       const index = Number(event.target.dataset.index);
@@ -2332,7 +2362,7 @@ function bindEvents() {
         scheduleSaveMessage = 'Choose a start time that has not already passed.';
         return render();
       }
-      if (findScheduleConflicts(todayDraft).size) {
+      if (findScheduleConflicts(todayDraft, toDateKey(new Date())).size) {
         scheduleSaveMessage = 'Resolve every schedule overlap before saving.';
         return render();
       }

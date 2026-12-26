@@ -1546,3 +1546,30 @@ main { width: min(1220px, calc(100% - 2rem)); margin: 1.25rem auto 4rem; display
   .calendar-app .cube-count { display: block; font-size: clamp(.55rem, 1.85cqw, .68rem); }
   .calendar-app .calendar-cube.has-work .cube-count { padding-inline: .18em; }
 }
+
+/* A day uses the same center-driven projection as the week and month rows. */
+.calendar-app .day-3d-track {
+  height: clamp(32rem, 72vh, 48rem);
+  padding: calc(clamp(32rem, 72vh, 48rem) / 2 - 4rem) 5%;
+  container-type: inline-size;
+  perspective: none;
+  transform-style: flat;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+}
+.calendar-app .day-3d-track .day-3d-card {
+  --week-focus: 0;
+  --recession: calc(1 - var(--week-focus));
+  transform: translateX(calc(min(var(--scene-x), 9%) + var(--recession) * 8%))
+    perspective(100cqw) translateZ(calc(-5cqw * var(--recession)))
+    rotateY(calc(9deg + 9deg * var(--week-focus)))
+    scale(calc(.79 + .4 * var(--week-focus)));
+  transition: none;
+  filter: none;
+  will-change: auto;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+@media (prefers-reduced-motion: reduce) {
+  .calendar-app .day-3d-track .day-3d-card { transform: none; }
+}
